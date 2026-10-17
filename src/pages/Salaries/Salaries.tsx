@@ -141,29 +141,59 @@ export const Salaries: React.FC = () => {
       const monthlyAttendance = await dbService.getAttendance();
 
       for (const emp of activeEmps) {
-        // Calculate total overtime hours and amount in this month
+        // Calculate hourly rate for this employee
+        const dailyHours = settings?.dailyWorkingHours || 8;
+        const hourlyRate = (emp.basicSalary / 26) / dailyHours;
+
+        // 1. Calculate overtime from attendance records for this month
+        const empMonthAttendance = monthlyAttendance.filter(
+          a => a.employeeId === emp.id && a.date.startsWith(cycleId)
+        );
+
+        const attendanceOvertimeHours = empMonthAttendance.reduce(
+          (sum, a) => sum + (a.overtimeHours || 0), 0
+        );
+
+        // Overtime from dedicated overtime entries
         const empOvs = overtimes.filter(o => o.employeeId === emp.id && o.date.startsWith(cycleId));
-        const totalOvsHours = empOvs.reduce((sum, o) => sum + o.hours, 0);
-        const totalOvsAmount = empOvs.reduce((sum, o) => sum + o.totalAmount, 0);
+        const manualOvsHours = empOvs.reduce((sum, o) => sum + o.hours, 0);
+        const manualOvsAmount = empOvs.reduce((sum, o) => sum + o.totalAmount, 0);
 
-        // Fetch absent count from attendance for this month
-        const absentCount = monthlyAttendance.filter(
-          a => a.employeeId === emp.id && a.date.startsWith(cycleId) && a.status === 'absent'
-        ).length;
+        // Calculate attendance overtime amount based on settings
+        let attendanceOvertimeAmount = 0;
+        if (settings?.overtimeRateType === 'fixed') {
+          attendanceOvertimeAmount = Math.round(attendanceOvertimeHours * (settings.fixedOvertimeRate || 25));
+        } else {
+          // Attendance overtimeHours already incorporates the 1.5x factor from calculateAttendanceMetrics
+          attendanceOvertimeAmount = Math.round(attendanceOvertimeHours * hourlyRate);
+        }
 
-        // Equation absent deduction
+        const totalOvsHours = Math.round((manualOvsHours + attendanceOvertimeHours) * 10) / 10;
+        const totalOvsAmount = manualOvsAmount + attendanceOvertimeAmount;
+
+        // 2. Calculate late deduction from attendance records
+        // For late > 30 mins: lateDeductionHours was computed
+        const totalLateHours = empMonthAttendance.reduce(
+          (sum, a) => sum + (a.lateDeductionHours || 0), 0
+        );
+        const lateDeductionAmount = Math.round(totalLateHours * hourlyRate);
+
+        // 3. Fetch absent count from attendance for this month
+        const absentCount = empMonthAttendance.filter(a => a.status === 'absent').length;
         const absentDeduction = Math.round((emp.basicSalary / 26) * absentCount);
         
         let newSysTransactions: import('../../types').EmployeeFinancialTransaction[] = [];
+        
+        // Add absence transaction if applicable
         if (absentDeduction > 0 && absenceType) {
           const absenceTrans: import('../../types').EmployeeFinancialTransaction = {
-            id: `ft_sys_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+            id: `ft_sys_abs_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
             employeeId: emp.id,
             employeeName: emp.fullName,
             typeId: absenceType.id,
             typeName: absenceType.name,
             category: absenceType.category,
-            title: `غياب ${absentCount} يوم`,
+            title: `حسم غياب (${absentCount} يوم)`,
             amount: absentDeduction,
             date: new Date().toISOString().split('T')[0],
             monthCycle: cycleId,
@@ -175,6 +205,30 @@ export const Salaries: React.FC = () => {
           };
           await dbService.addFinancialTransaction(absenceTrans);
           newSysTransactions.push(absenceTrans);
+        }
+
+        // Add late deduction transaction if applicable
+        const lateType = fTypes.find(t => t.name === 'حسم تأخير دوام');
+        if (lateDeductionAmount > 0 && lateType) {
+          const lateTrans: import('../../types').EmployeeFinancialTransaction = {
+            id: `ft_sys_late_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+            employeeId: emp.id,
+            employeeName: emp.fullName,
+            typeId: lateType.id,
+            typeName: lateType.name,
+            category: lateType.category,
+            title: `حسم تأخير دوام (${Math.round(totalLateHours * 10) / 10} ساعة)`,
+            amount: lateDeductionAmount,
+            date: new Date().toISOString().split('T')[0],
+            monthCycle: cycleId,
+            source: 'system',
+            status: 'applied',
+            addedBy: 'System',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          };
+          await dbService.addFinancialTransaction(lateTrans);
+          newSysTransactions.push(lateTrans);
         }
 
         // Gather all applied/pending transactions for this employee

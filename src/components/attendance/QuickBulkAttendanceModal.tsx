@@ -20,7 +20,7 @@ import type {
 } from '../../types';
 import { dbService } from '../../services/db';
 import { useToast } from '../ui/Toast';
-import { calculateWorkingHours } from '../../services/attendance';
+import { calculateWorkingHours, calculateAttendanceMetrics } from '../../services/attendance';
 import { toWesternDigits } from '../../utils/arabicDigits';
 
 interface QuickBulkAttendanceModalProps {
@@ -76,16 +76,13 @@ export const QuickBulkAttendanceModal: React.FC<QuickBulkAttendanceModalProps> =
   const getShiftTimes = (shift: ShiftType, _emp?: EmployeeDocument) => {
     if (shift === 'evening') {
       return {
-        start: eveningStart, // Configured evening start time
-        end: eveningEnd, // Configured evening end time
+        start: eveningStart,
+        end: eveningEnd,
       };
     }
-    // Morning shift: use employee's custom morning hours if configured, otherwise settings/defaults
-    const empMorningStart = _emp?.shiftType === 'morning' ? _emp.shiftStartTime : undefined;
-    const empMorningEnd = _emp?.shiftType === 'morning' ? _emp.shiftEndTime : undefined;
     return {
-      start: empMorningStart || morningStart,
-      end: empMorningEnd || morningEnd,
+      start: morningStart,
+      end: morningEnd,
     };
   };
 
@@ -280,6 +277,16 @@ export const QuickBulkAttendanceModal: React.FC<QuickBulkAttendanceModalProps> =
           },
         ];
 
+        const metrics = calculateAttendanceMetrics({
+          date: selectedDate,
+          checkIn: checkInIso,
+          checkOut: checkOutIso,
+          scheduledStartTime: shiftTimes.start,
+          scheduledEndTime: shiftTimes.end,
+          temporaryExits: [],
+          allowMinorOvertime: !!row.employee.allowMinorOvertime,
+        });
+
         const record: AttendanceDocument = {
           id,
           employeeId: row.employeeId,
@@ -287,7 +294,12 @@ export const QuickBulkAttendanceModal: React.FC<QuickBulkAttendanceModalProps> =
           date: selectedDate,
           checkIn: checkInIso,
           checkOut: checkOutIso,
-          workingHours,
+          workingHours: metrics.workingHours,
+          lateMinutes: metrics.lateMinutes,
+          lateDeductionHours: metrics.lateDeductionHours,
+          overtimeMinutes: metrics.overtimeMinutes,
+          overtimeHours: metrics.overtimeHours,
+          allowMinorOvertime: !!row.employee.allowMinorOvertime,
           status: 'checked_out', // Full shift completed
           shiftType: row.shiftType,
           scheduledStartTime: shiftTimes.start,

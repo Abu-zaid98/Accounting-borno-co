@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { dbService } from '../../services/db';
-import { calculateWorkingHours } from '../../services/attendance';
+import { calculateAttendanceMetrics } from '../../services/attendance';
 import { useSettings } from '../../context/SettingsContext';
 import type {
   AttendanceAuditLog,
@@ -16,7 +16,6 @@ import { ConfirmModal } from '../../components/ui/ConfirmModal';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../components/ui/Toast';
 import { LoadingState } from '../../components/ui/LoadingState';
-import { QrAttendanceScanner } from '../../components/attendance/QrAttendanceScanner';
 import { QuickBulkAttendanceModal } from '../../components/attendance/QuickBulkAttendanceModal';
 import { MonthlyHoursHub } from '../../components/attendance/MonthlyHoursHub';
 import {
@@ -27,7 +26,6 @@ import {
   UserX,
   X,
   Search,
-  QrCode,
   ArrowRightLeft,
   LogOut,
   CheckCircle2,
@@ -66,30 +64,32 @@ const toDateTimeLocal = (iso?: string) => {
 
 const fromDateTimeLocal = (value: string) => (value ? new Date(value).toISOString() : undefined);
 
-/** استخراج أوقات الشفت من إعدادات النظام أو بيانات الموظف */
+/** استخراج أوقات الشفت من إعدادات النظام العامة مباشرة */
 const resolveShiftTimes = (
   emp: EmployeeDocument,
   settings: GeneralSettingsDocument | null
 ) => {
   const shiftType = emp.shiftType || settings?.shiftType || 'morning';
-  const shiftSettings = settings?.shifts?.[shiftType];
-  const eveningStart = shiftSettings?.workStartTime || '12:00';
-  const eveningEnd = shiftSettings?.workEndTime || '20:00';
-  const morningStart = shiftSettings?.workStartTime || '09:00';
-  const morningEnd = shiftSettings?.workEndTime || '18:00';
+  const morningSettings = settings?.shifts?.morning;
+  const eveningSettings = settings?.shifts?.evening;
+
+  const eveningStart = eveningSettings?.workStartTime || '12:00';
+  const eveningEnd = eveningSettings?.workEndTime || '20:00';
+  const morningStart = morningSettings?.workStartTime || '09:00';
+  const morningEnd = morningSettings?.workEndTime || '18:00';
 
   if (shiftType === 'evening') {
     return {
       shiftType: 'evening' as ShiftType,
-      scheduledStartTime: eveningStart, // Strictly 12:00 from settings
-      scheduledEndTime: eveningEnd,     // Strictly 20:00 (8:00 PM) from settings
+      scheduledStartTime: eveningStart,
+      scheduledEndTime: eveningEnd,
     };
   }
 
   return {
     shiftType: 'morning' as ShiftType,
-    scheduledStartTime: emp.shiftStartTime || morningStart,
-    scheduledEndTime: emp.shiftEndTime || morningEnd,
+    scheduledStartTime: morningStart,
+    scheduledEndTime: morningEnd,
   };
 };
 
@@ -100,14 +100,12 @@ export const Attendance: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(true);
 
-  // Scanner modal
-  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
-
   // Manual Edit Modal
   const [editingRecord, setEditingRecord] = useState<AttendanceDocument | null>(null);
   const [manualCheckIn, setManualCheckIn] = useState('');
   const [manualCheckOut, setManualCheckOut] = useState('');
   const [manualStatus, setManualStatus] = useState<AttendanceStatus>('present');
+  const [manualAllowMinorOvertime, setManualAllowMinorOvertime] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
 
   // Delete modal
@@ -320,6 +318,15 @@ export const Attendance: React.FC = () => {
         })();
 
     const nowIso = new Date().toISOString();
+    const metrics = calculateAttendanceMetrics({
+      date: selectedDate,
+      checkIn: checkInIso,
+      scheduledStartTime,
+      scheduledEndTime,
+      temporaryExits: [],
+      allowMinorOvertime: !!emp.allowMinorOvertime,
+    });
+
     const newRecord: AttendanceDocument = {
       id: `${emp.id}_${selectedDate}`,
       employeeId: emp.id,
@@ -327,7 +334,10 @@ export const Attendance: React.FC = () => {
       date: selectedDate,
       checkIn: checkInIso,
       workingHours: 0,
-      status: 'present',
+      lateMinutes: metrics.lateMinutes,
+      lateDeductionHours: metrics.lateDeductionHours,
+      allowMinorOvertime: !!emp.allowMinorOvertime,
+      status: metrics.lateMinutes > 30 ? 'late' : 'present',
       shiftType,
       scheduledStartTime,
       scheduledEndTime,
@@ -339,7 +349,8 @@ export const Attendance: React.FC = () => {
 
     try {
       await dbService.recordAttendance(newRecord);
-      showToast('success', 'تم تسجيل الدخول', `${emp.fullName} - حاضر`);
+      const lateMsg = metrics.lateMinutes > 0 ? ` (تأخير ${metrics.lateMinutes} دقيقة)` : '';
+      showToast('success', 'تم تسجيل الدخول', `${emp.fullName} - حاضر${lateMsg}`);
       await fetchData();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -428,13 +439,25 @@ export const Attendance: React.FC = () => {
       return;
     }
     const nowIso = new Date().toISOString();
-    const hours = calculateWorkingHours(record.checkIn, nowIso, record.temporaryExits);
+    const metrics = calculateAttendanceMetrics({
+      date: record.date,
+      checkIn: record.checkIn,
+      checkOut: nowIso,
+      scheduledStartTime: record.scheduledStartTime,
+      scheduledEndTime: record.scheduledEndTime,
+      temporaryExits: record.temporaryExits,
+      allowMinorOvertime: record.allowMinorOvertime,
+    });
 
     const updated: AttendanceDocument = {
       ...record,
       checkOut: nowIso,
       status: 'checked_out',
-      workingHours: hours,
+      workingHours: metrics.workingHours,
+      lateMinutes: metrics.lateMinutes,
+      lateDeductionHours: metrics.lateDeductionHours,
+      overtimeMinutes: metrics.overtimeMinutes,
+      overtimeHours: metrics.overtimeHours,
       updatedAt: nowIso,
       auditTrail: [
         ...(record.auditTrail || []),
@@ -444,7 +467,8 @@ export const Attendance: React.FC = () => {
 
     try {
       await dbService.recordAttendance(updated);
-      showToast('success', 'تم تسجيل الانصراف', `${record.employeeName} (${hours} ساعة)`);
+      const ovText = metrics.overtimeHours > 0 ? ` + إضافي ${metrics.overtimeHours} س` : '';
+      showToast('success', 'تم تسجيل الانصراف', `${record.employeeName} (${metrics.workingHours} ساعة${ovText})`);
       await fetchData();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -461,6 +485,7 @@ export const Attendance: React.FC = () => {
     setManualCheckIn(toDateTimeLocal(record.checkIn));
     setManualCheckOut(toDateTimeLocal(record.checkOut));
     setManualStatus(record.status);
+    setManualAllowMinorOvertime(!!record.allowMinorOvertime);
     setOverrideReason(record.overrideReason || '');
   };
 
@@ -468,14 +493,27 @@ export const Attendance: React.FC = () => {
     if (!editingRecord) return;
     const checkIn = fromDateTimeLocal(manualCheckIn) || editingRecord.checkIn;
     const checkOut = fromDateTimeLocal(manualCheckOut);
-    const hours = calculateWorkingHours(checkIn, checkOut, editingRecord.temporaryExits);
+    const metrics = calculateAttendanceMetrics({
+      date: editingRecord.date,
+      checkIn,
+      checkOut,
+      scheduledStartTime: editingRecord.scheduledStartTime,
+      scheduledEndTime: editingRecord.scheduledEndTime,
+      temporaryExits: editingRecord.temporaryExits,
+      allowMinorOvertime: manualAllowMinorOvertime,
+    });
 
     const updated: AttendanceDocument = {
       ...editingRecord,
       checkIn,
       checkOut,
       status: manualStatus,
-      workingHours: hours,
+      workingHours: metrics.workingHours,
+      lateMinutes: metrics.lateMinutes,
+      lateDeductionHours: metrics.lateDeductionHours,
+      overtimeMinutes: metrics.overtimeMinutes,
+      overtimeHours: metrics.overtimeHours,
+      allowMinorOvertime: manualAllowMinorOvertime,
       isManualOverride: true,
       overrideReason,
       updatedAt: new Date().toISOString(),
@@ -535,7 +573,7 @@ export const Attendance: React.FC = () => {
             <span>سجل الدوام والتحضير اليومي</span>
           </h1>
           <p className="text-xs text-brand-600 mt-1">
-            توثيق الحضور والانصراف والخروج المؤقت آلياً بتقنية الـ QR أو بالتحضير السريع الجماعي
+            إدارة وتوثيق الحضور والانصراف وتحديد الورديات واحتساب التأخير والإضافي
           </p>
         </div>
 
@@ -560,22 +598,12 @@ export const Attendance: React.FC = () => {
             className="flex-1 sm:flex-initial py-2.5 px-5 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-700 hover:to-teal-800 text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-700/25 hover:shadow-xl transition-all cursor-pointer active:scale-95 border-2 border-emerald-400/50"
           >
             <Sparkles size={18} className="text-emerald-200 animate-bounce" />
-            <span>⚡ حضور سريع (تحضير جماعي)</span>
+            <span>⚡ تحضير سريع وشامل</span>
             {absentCount > 0 && (
               <span className="px-2.5 py-0.5 rounded-full bg-white text-emerald-800 text-[11px] font-black shadow-xs">
                 {absentCount} لم يحضروا
               </span>
             )}
-          </button>
-
-          {/* Big QR Scanner Button */}
-          <button
-            type="button"
-            onClick={() => setIsQrScannerOpen(true)}
-            className="flex-1 sm:flex-initial py-2.5 px-4 rounded-2xl bg-gradient-to-r from-brand-950 via-brand-900 to-brand-950 text-gold-400 hover:text-white border border-gold-400/40 font-bold text-xs flex items-center justify-center gap-2 shadow-md hover:shadow-lg transition-all cursor-pointer active:scale-95"
-          >
-            <QrCode size={17} className="text-gold-400" />
-            <span>ماسح الـ QR</span>
           </button>
         </div>
       </div>
@@ -879,6 +907,24 @@ export const Attendance: React.FC = () => {
                     </div>
                   )}
 
+                  {/* Late / Overtime tags on mobile */}
+                  {rec && ((rec.lateMinutes || 0) > 0 || (rec.overtimeHours || 0) > 0) && (
+                    <div className="flex flex-wrap items-center gap-1.5 px-1 text-[10px]">
+                      {(rec.lateMinutes || 0) > 0 && (
+                        <span className={`px-2 py-0.5 rounded font-bold ${
+                          (rec.lateMinutes || 0) > 30 ? 'bg-red-50 text-red-700 border border-red-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
+                        }`}>
+                          تأخير {rec.lateMinutes} دقيقة {(rec.lateDeductionHours || 0) > 0 && `(خصم ${rec.lateDeductionHours} س)`}
+                        </span>
+                      )}
+                      {(rec.overtimeHours || 0) > 0 && (
+                        <span className="px-2 py-0.5 rounded font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          + إضافي {rec.overtimeHours} ساعة
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   {/* Action Buttons Row */}
                   <div className="flex items-center gap-2 pt-1 border-t border-gray-100">
                     {!rec ? (
@@ -975,6 +1021,7 @@ export const Attendance: React.FC = () => {
                     <th className="p-4">الخروج المؤقت</th>
                     <th className="p-4">وقت الانصراف</th>
                     <th className="p-4">ساعات العمل</th>
+                    <th className="p-4">التأخير / الإضافي</th>
                     <th className="p-4">الحالة</th>
                     <th className="p-4 text-center">الإجراءات</th>
                   </tr>
@@ -1108,6 +1155,36 @@ export const Attendance: React.FC = () => {
                           )}
                         </td>
 
+                        {/* Late & Overtime Breakdown */}
+                        <td className="p-4">
+                          {rec ? (
+                            <div className="space-y-1">
+                              {(rec.lateMinutes || 0) > 0 && (
+                                <div className="flex items-center gap-1">
+                                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                    (rec.lateMinutes || 0) > 30 ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'
+                                  }`}>
+                                    تأخير {rec.lateMinutes} د
+                                    {(rec.lateDeductionHours || 0) > 0 && ` (خصم ${rec.lateDeductionHours} س)`}
+                                  </span>
+                                </div>
+                              )}
+                              {(rec.overtimeHours || 0) > 0 && (
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                                    + إضافي {rec.overtimeHours} س
+                                  </span>
+                                </div>
+                              )}
+                              {!(rec.lateMinutes || 0) && !(rec.overtimeHours || 0) && (
+                                <span className="text-gray-400 text-xs">—</span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-gray-400">—</span>
+                          )}
+                        </td>
+
                         {/* Status badge */}
                         <td className="p-4">
                           <span
@@ -1220,17 +1297,6 @@ export const Attendance: React.FC = () => {
         }}
       />
 
-
-      {/* QR Scanner Component Modal */}
-      <QrAttendanceScanner
-        isOpen={isQrScannerOpen}
-        onClose={() => setIsQrScannerOpen(false)}
-        employees={employees}
-        todayDate={selectedDate}
-        attendanceRecords={attendance}
-        onAttendanceUpdated={fetchData}
-      />
-
       {/* Manual Edit Modal */}
       {editingRecord && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-brand-950/60 backdrop-blur-xs overflow-y-auto">
@@ -1282,6 +1348,24 @@ export const Attendance: React.FC = () => {
                   <option value="checked_out">تم الانصراف (Checked Out)</option>
                   <option value="absent">غائب (Absent)</option>
                 </select>
+              </div>
+
+              <div className="p-3 bg-brand-50/60 rounded-xl border border-brand-100 flex items-center justify-between">
+                <div>
+                  <label htmlFor="allowMinorOvertimeModal" className="font-bold text-gray-800 text-xs block cursor-pointer">
+                    احتساب الإضافي لأقل من نصف ساعة
+                  </label>
+                  <span className="text-[10px] text-gray-500">
+                    السماح للموظف باحتساب دقائق الأوفر تايم حتى إن كانت أقل من 30 دقيقة
+                  </span>
+                </div>
+                <input
+                  id="allowMinorOvertimeModal"
+                  type="checkbox"
+                  checked={manualAllowMinorOvertime}
+                  onChange={(e) => setManualAllowMinorOvertime(e.target.checked)}
+                  className="w-4 h-4 rounded text-brand-900 focus:ring-brand-500 cursor-pointer accent-brand-900"
+                />
               </div>
 
               <div className="space-y-1">

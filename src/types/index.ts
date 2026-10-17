@@ -86,6 +86,7 @@ export interface EmployeeDocument {
   avatarUrl?: string;
   // رقم هوية الموظف (اختياري)
   idNumber?: string;
+  allowMinorOvertime?: boolean; // السماح باحتساب الإضافي لأقل من نصف ساعة
   createdAt: string;
   updatedAt: string;
 }
@@ -109,6 +110,12 @@ export interface AttendanceDocument {
   shiftType?: ShiftType;
   scheduledStartTime?: string;
   scheduledEndTime?: string;
+  lateMinutes?: number; // دقائق التأخير الفعلية
+  lateDeductionHours?: number; // ساعات الخصم المحسوبة
+  overtimeMinutes?: number; // دقائق العمل الإضافي الفعلية
+  overtimeHours?: number; // ساعات الإضافي بعد تطبيق المضاعف 1.5x (أو المعادل)
+  overtimeAmount?: number; // القيمة المالية للإضافي
+  allowMinorOvertime?: boolean; // هل تم تفعيل السماح بالإضافي لأقل من نصف ساعة
   temporaryExits?: TemporaryExitRecord[];
   isManualOverride?: boolean;
   overrideReason?: string;

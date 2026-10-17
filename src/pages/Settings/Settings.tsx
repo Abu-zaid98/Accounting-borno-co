@@ -145,7 +145,7 @@ export const Settings: React.FC = () => {
                 <span>مواعيد وردية الدوام (تُطبَّق على كامل النظام)</span>
               </h3>
               <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-full">
-                تؤثر على: الموظفين • الحضور • تقارير الدوام • QR Scanner
+                تؤثر على: الموظفين • سجل التحضير اليومي • احتساب التأخير والإضافي • تقارير الدوام
               </span>
             </div>
 

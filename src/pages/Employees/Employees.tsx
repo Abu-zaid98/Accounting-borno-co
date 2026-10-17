@@ -8,11 +8,10 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import * as zod from 'zod';
 import {
   Users, Plus, Search, Filter, Edit, Trash2, Archive,
-  X, Check, AlertCircle, Briefcase, QrCode
+  X, Check, AlertCircle, Briefcase
 } from 'lucide-react';
 import { ConfirmModal } from '../../components/ui/ConfirmModal';
 import { useAuth } from '../../context/AuthContext';
-import { EmployeeQrModal } from '../../components/employees/EmployeeQrModal';
 import { LoadingState } from '../../components/ui/LoadingState';
 
 const employeeSchema = zod.object({
@@ -31,6 +30,7 @@ const employeeSchema = zod.object({
   hireDate: zod.string().min(1, 'تاريخ التوظيف مطلوب'),
   status: zod.enum(['active', 'suspended', 'archived']),
   idNumber: zod.string().regex(/^\d{7,15}$/, 'رقم الهوية غير صحيح').optional(),
+  allowMinorOvertime: zod.boolean().optional(),
   avatarUrl: zod.string().optional(),
 });
 
@@ -49,7 +49,6 @@ export const Employees: React.FC = () => {
   const [deptFilter, setDeptFilter] = useState<string>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<EmployeeDocument | null>(null);
-  const [selectedQrEmployee, setSelectedQrEmployee] = useState<EmployeeDocument | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<EmployeeDocument | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<EmployeeDocument | null>(null);
@@ -126,6 +125,7 @@ export const Employees: React.FC = () => {
       absenceAfterMinutes: settings?.absenceRule?.afterMinutes ?? 240,
       hireDate: new Date().toISOString().split('T')[0],
       status: 'active',
+      allowMinorOvertime: false,
       avatarUrl: '',
     });
     setErrorMsg(null);
@@ -151,6 +151,7 @@ export const Employees: React.FC = () => {
       status: emp.status ?? 'active',
       avatarUrl: emp.avatarUrl || '',
       idNumber: emp.idNumber ?? '',
+      allowMinorOvertime: !!emp.allowMinorOvertime,
     });
     setErrorMsg(null);
     setIsModalOpen(true);
@@ -385,15 +386,6 @@ export const Employees: React.FC = () => {
                     <td className="p-4.5">{getStatusBadge(emp.status)}</td>
                     <td className="p-4.5 text-center no-print">
                       <div className="flex items-center justify-center gap-2">
-                        {/* بطاقة الـ QR */}
-                        <button
-                          type="button"
-                          onClick={() => setSelectedQrEmployee(emp)}
-                          className="p-2 bg-gold-50 hover:bg-gold-100 text-gold-700 rounded-lg transition-all border border-gold-200 cursor-pointer shadow-xs"
-                          title="عرض وطباعة بطاقة الـ QR"
-                        >
-                          <QrCode size={14} />
-                        </button>
                         {canEdit && (
                           <>
                             <button
@@ -640,6 +632,24 @@ export const Employees: React.FC = () => {
 
 
 
+                {/* Minor Overtime Permission */}
+                <div className="sm:col-span-2 p-3 bg-brand-50/60 rounded-2xl border border-brand-100 flex items-center justify-between">
+                  <div>
+                    <label htmlFor="allowMinorOvertimeEmp" className="font-bold text-gray-800 text-xs block cursor-pointer">
+                      السماح باحتساب الإضافي لأقل من نصف ساعة
+                    </label>
+                    <span className="text-[10px] text-gray-500">
+                      تفعيل احتساب الساعات الإضافية للموظف حتى لو كانت مدة العمل الإضافي أقل من 30 دقيقة
+                    </span>
+                  </div>
+                  <input
+                    id="allowMinorOvertimeEmp"
+                    type="checkbox"
+                    className="w-4 h-4 rounded text-brand-900 focus:ring-brand-500 cursor-pointer accent-brand-900"
+                    {...register('allowMinorOvertime')}
+                  />
+                </div>
+
                 {/* Hire Date */}
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-gray-600">تاريخ التوظيف</label>
@@ -728,12 +738,6 @@ export const Employees: React.FC = () => {
         variant="danger"
         onConfirm={confirmDelete}
         onCancel={() => setDeleteTarget(null)}
-      />
-
-      {/* نافذة عرض وطباعة بطاقة الـ QR للموظف */}
-      <EmployeeQrModal
-        employee={selectedQrEmployee}
-        onClose={() => setSelectedQrEmployee(null)}
       />
     </div>
   );

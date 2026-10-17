@@ -43,35 +43,26 @@ export const DEFAULT_ATTENDANCE_SETTINGS: Pick<
 };
 
 /**
- * استخراج إعدادات ومواعيد الوردية من جدول الموظف المعتمد
- * يتم تحديد Morning/Evening من Schedule الموظف حصراً وليس من وقت وصوله الفعلي
+ * استخراج إعدادات ومواعيد الوردية من إعدادات النظام العامة مباشرة
+ * يتم اعتماد مواعيد الشفت الصباحي والمسائي المحددة في الإعدادات العامة لجميع الشاشات
  */
 export const getShiftSettings = (
   settings: GeneralSettingsDocument,
-  employee?: EmployeeDocument
+  employee?: EmployeeDocument,
+  overrideShift?: ShiftType
 ): AttendanceShiftSettings => {
-  const shiftType: ShiftType = employee?.shiftType ?? settings.shiftType ?? 'morning';
+  const shiftType: ShiftType = overrideShift ?? employee?.shiftType ?? settings.shiftType ?? 'morning';
   const defaultBase = shiftType === 'evening' ? DEFAULT_SHIFT_EVENING : DEFAULT_SHIFT_MORNING;
   const configuredShift = settings.shifts?.[shiftType] ?? defaultBase;
-
-  // For evening, strictly ensure 12:00 - 20:00 without leaking morning employee.shiftStartTime
-  const workStartTime =
-    shiftType === 'evening'
-      ? (configuredShift.workStartTime || '12:00')
-      : (employee?.shiftStartTime || configuredShift.workStartTime);
-  const workEndTime =
-    shiftType === 'evening'
-      ? (configuredShift.workEndTime || '20:00')
-      : (employee?.shiftEndTime || configuredShift.workEndTime);
 
   return {
     ...configuredShift,
     shiftType,
-    workStartTime,
-    workEndTime,
-    gracePeriodMinutes: 0,
-    lateRule: { afterMinutes: 0 },
-    absenceRule: { afterMinutes: 480 },
+    workStartTime: configuredShift.workStartTime || (shiftType === 'evening' ? '12:00' : '09:00'),
+    workEndTime: configuredShift.workEndTime || (shiftType === 'evening' ? '20:00' : '18:00'),
+    gracePeriodMinutes: 30, // فترة السماح الافتراضية نصف ساعة
+    lateRule: { afterMinutes: 30 },
+    absenceRule: configuredShift.absenceRule || { afterMinutes: 480 },
   };
 };
 
@@ -115,5 +106,100 @@ export const calculateWorkingHours = (
   }
 
   return Math.round((durationMs / (1000 * 60 * 60)) * 10) / 10;
+};
+
+/**
+ * حساب التأخير والإضافي وفق سياسة النظام:
+ * 1. الحضور متأخراً: بعد نصف ساعة (30 دقيقة) يتم الخصم بسعر الساعة الأساسية
+ * 2. الأوفر تايم: بعد نصف ساعة يتم حساب الوقت * 1.5 ساعة، مع إمكانية السماح لبعض الموظفين باحتساب الإضافي لأقل من نصف ساعة
+ */
+export interface AttendanceCalculationResult {
+  workingHours: number;
+  lateMinutes: number;
+  lateDeductionHours: number;
+  overtimeMinutes: number;
+  overtimeHours: number;
+}
+
+export const calculateAttendanceMetrics = (params: {
+  date: string; // YYYY-MM-DD
+  checkIn?: string; // ISO
+  checkOut?: string; // ISO
+  scheduledStartTime?: string; // "09:00"
+  scheduledEndTime?: string; // "18:00"
+  temporaryExits?: TemporaryExitRecord[];
+  allowMinorOvertime?: boolean;
+}): AttendanceCalculationResult => {
+  const {
+    date,
+    checkIn,
+    checkOut,
+    scheduledStartTime,
+    scheduledEndTime,
+    temporaryExits,
+    allowMinorOvertime = false,
+  } = params;
+
+  const workingHours = calculateWorkingHours(checkIn, checkOut, temporaryExits);
+
+  if (!checkIn || !scheduledStartTime) {
+    return {
+      workingHours,
+      lateMinutes: 0,
+      lateDeductionHours: 0,
+      overtimeMinutes: 0,
+      overtimeHours: 0,
+    };
+  }
+
+  // حساب وقت البداية المجدول بالمللي ثانية
+  const [startH, startM] = scheduledStartTime.split(':').map(Number);
+  const [sYear, sMonth, sDay] = date.split('-').map(Number);
+  const scheduledStartMs = new Date(sYear, sMonth - 1, sDay, startH, startM, 0, 0).getTime();
+  const actualCheckInMs = new Date(checkIn).getTime();
+
+  // دقائق التأخير
+  let lateMinutes = 0;
+  let lateDeductionHours = 0;
+  if (actualCheckInMs > scheduledStartMs) {
+    const diffMs = actualCheckInMs - scheduledStartMs;
+    lateMinutes = Math.floor(diffMs / (1000 * 60));
+
+    // إذا تجاوز التأخير نصف ساعة (30 دقيقة)، يتم الخصم بسعر الساعة
+    if (lateMinutes > 30) {
+      // احتساب الساعات بدقة (مثلاً 45 دقيقة = 0.75 ساعة أو تقريب عشري)
+      lateDeductionHours = Math.round((lateMinutes / 60) * 100) / 100;
+    }
+  }
+
+  // حساب الأوفر تايم (فقط في حال تم تسجيل الانصراف)
+  let overtimeMinutes = 0;
+  let overtimeHours = 0;
+
+  if (checkOut && scheduledEndTime) {
+    const [endH, endM] = scheduledEndTime.split(':').map(Number);
+    const scheduledEndMs = new Date(sYear, sMonth - 1, sDay, endH, endM, 0, 0).getTime();
+    const actualCheckOutMs = new Date(checkOut).getTime();
+
+    if (actualCheckOutMs > scheduledEndMs) {
+      const overMs = actualCheckOutMs - scheduledEndMs;
+      overtimeMinutes = Math.floor(overMs / (1000 * 60));
+
+      // الشرط: إما الموظف مسموح له بالأوفر تايم لأقل من نصف ساعة، أو تجاوز 30 دقيقة
+      if (allowMinorOvertime || overtimeMinutes > 30) {
+        // حساب الوقت * 1.5 ساعة
+        const baseOvertimeHours = overtimeMinutes / 60;
+        overtimeHours = Math.round(baseOvertimeHours * 1.5 * 100) / 100;
+      }
+    }
+  }
+
+  return {
+    workingHours,
+    lateMinutes,
+    lateDeductionHours,
+    overtimeMinutes,
+    overtimeHours,
+  };
 };
 

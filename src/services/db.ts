@@ -76,6 +76,7 @@ const DEFAULT_FINANCIAL_TRANSACTION_TYPES: FinancialTransactionType[] = [
   { id: 'type-3', name: 'سلفة مالية', category: 'DEDUCTION', isSystem: false, createdAt: new Date().toISOString() },
   { id: 'type-4', name: 'خصم إداري', category: 'DEDUCTION', isSystem: false, createdAt: new Date().toISOString() },
   { id: 'type-5', name: 'حسم غياب', category: 'DEDUCTION', isSystem: true, createdAt: new Date().toISOString() },
+  { id: 'type-8', name: 'حسم تأخير دوام', category: 'DEDUCTION', isSystem: true, createdAt: new Date().toISOString() },
   { id: 'type-6', name: 'تسوية راتب', category: 'BONUS', isSystem: true, createdAt: new Date().toISOString() },
   { id: 'type-7', name: 'تسوية راتب (سالب)', category: 'DEDUCTION', isSystem: true, createdAt: new Date().toISOString() },
 ];
@@ -269,13 +270,36 @@ const removeUndefinedDeep = (obj: any): any => {
   return clean(obj);
 };
 
+// ==========================================
+// ذاكرة تخزين مؤقت لتسريع استجابة الجداول (In-Memory Cache)
+// ==========================================
+let cachedEmployees: EmployeeDocument[] | null = null;
+let cachedEmployeesTime = 0;
+let cachedSettings: GeneralSettingsDocument | null = null;
+let cachedSettingsTime = 0;
+const CACHE_TTL_MS = 60 * 1000; // دقيقة واحدة لتسريع التنقل السريع بين الشاشات
+
+export const invalidateEmployeesCache = () => {
+  cachedEmployees = null;
+  cachedEmployeesTime = 0;
+};
+
+export const invalidateSettingsCache = () => {
+  cachedSettings = null;
+  cachedSettingsTime = 0;
+};
+
 export const dbService = {
 
   // ----------------------------------------
   // الإعدادات
   // ----------------------------------------
-  async getSettings(): Promise<GeneralSettingsDocument> {
-    return withRTDBFallback(
+  async getSettings(forceRefresh = false): Promise<GeneralSettingsDocument> {
+    const now = Date.now();
+    if (!forceRefresh && cachedSettings && (now - cachedSettingsTime < CACHE_TTL_MS)) {
+      return cachedSettings;
+    }
+    const res = await withRTDBFallback(
       async () => {
         const snap = await get(ref(rtdb!, 'settings/general'));
         if (snap.exists()) return normalizeSettings(snap.val() as GeneralSettingsDocument);
@@ -289,13 +313,17 @@ export const dbService = {
         return settings;
       }
     );
+    cachedSettings = res;
+    cachedSettingsTime = now;
+    return res;
   },
 
   async updateSettings(data: Partial<GeneralSettingsDocument>): Promise<void> {
+    invalidateSettingsCache();
     return withRTDBFallback(
       async () => { await update(ref(rtdb!, 'settings/general'), { ...data, updatedAt: new Date().toISOString() }); },
       async () => {
-        const current = await this.getSettings();
+        const current = await this.getSettings(true);
         localStorage.setItem('settings', JSON.stringify(normalizeSettings({ ...current, ...data, updatedAt: new Date().toISOString() })));
       }
     );
@@ -388,14 +416,25 @@ export const dbService = {
   // ----------------------------------------
   // الموظفون
   // ----------------------------------------
-  async getEmployees(): Promise<EmployeeDocument[]> {
-    return withRTDBFallback(
+  async getEmployees(forceRefresh = false): Promise<EmployeeDocument[]> {
+    const now = Date.now();
+    if (!forceRefresh && cachedEmployees && (now - cachedEmployeesTime < CACHE_TTL_MS)) {
+      return cachedEmployees;
+    }
+    const res = await withRTDBFallback(
       async () => { const snap = await get(ref(rtdb!, 'employees')); return snapToArray<EmployeeDocument>(snap); },
       async () => JSON.parse(localStorage.getItem('employees') || '[]')
     );
+    cachedEmployees = res;
+    cachedEmployeesTime = now;
+    return res;
   },
 
   async getEmployee(id: string): Promise<EmployeeDocument | null> {
+    if (cachedEmployees) {
+      const found = cachedEmployees.find(e => e.id === id);
+      if (found) return found;
+    }
     return withRTDBFallback(
       async () => { const snap = await get(ref(rtdb!, `employees/${id}`)); return snap.exists() ? snap.val() as EmployeeDocument : null; },
       async () => { const emps = await this.getEmployees(); return emps.find(e => e.id === id) || null; }
@@ -403,10 +442,11 @@ export const dbService = {
   },
 
   async createEmployee(employee: EmployeeDocument): Promise<void> {
+    invalidateEmployeesCache();
     return withRTDBFallback(
       async () => { await set(ref(rtdb!, `employees/${employee.id}`), employee); },
       async () => {
-        const employees = await this.getEmployees();
+        const employees = await this.getEmployees(true);
         employees.push(employee);
         localStorage.setItem('employees', JSON.stringify(employees));
       }
@@ -414,10 +454,11 @@ export const dbService = {
   },
 
   async updateEmployee(id: string, data: Partial<EmployeeDocument>): Promise<void> {
+    invalidateEmployeesCache();
     return withRTDBFallback(
       async () => { await update(ref(rtdb!, `employees/${id}`), { ...data, updatedAt: new Date().toISOString() }); },
       async () => {
-        const employees = await this.getEmployees();
+        const employees = await this.getEmployees(true);
         const idx = employees.findIndex(e => e.id === id);
         if (idx !== -1) {
           employees[idx] = { ...employees[idx], ...data, updatedAt: new Date().toISOString() };
@@ -428,10 +469,11 @@ export const dbService = {
   },
 
   async deleteEmployee(id: string): Promise<void> {
+    invalidateEmployeesCache();
     return withRTDBFallback(
       async () => { await remove(ref(rtdb!, `employees/${id}`)); },
       async () => {
-        const employees = (await this.getEmployees()).filter(e => e.id !== id);
+        const employees = (await this.getEmployees(true)).filter(e => e.id !== id);
         localStorage.setItem('employees', JSON.stringify(employees));
       }
     );

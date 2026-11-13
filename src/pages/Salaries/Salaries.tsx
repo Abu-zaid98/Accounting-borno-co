@@ -7,7 +7,8 @@ import { formatCurrency } from '../../utils/currency';
 import { ConfirmModal } from '../../components/ui/ConfirmModal';
 import {
   Wallet, Plus, CheckCircle, Printer, Calendar,
-  Edit3, X, FileText, Gift, Building, Trash2
+  Edit3, X, FileText, Gift, Building, Trash2,
+  RefreshCw, AlertCircle
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -48,7 +49,7 @@ export const Salaries: React.FC = () => {
   const fetchBaseData = async () => {
     try {
       const cycs = await dbService.getSalaryCycles();
-      const emps = await dbService.getEmployees();
+      const emps = await dbService.getEmployees(true);
       const ovs = await dbService.getOvertimeRecords();
 
       setCycles(cycs);
@@ -68,6 +69,8 @@ export const Salaries: React.FC = () => {
     try {
       const recs = await dbService.getSalaryRecords(selectedCycleId);
       setRecords(recs);
+      const emps = await dbService.getEmployees(true);
+      setEmployees(emps);
     } catch (error) {
       console.error(error);
     }
@@ -80,6 +83,18 @@ export const Salaries: React.FC = () => {
   useEffect(() => {
     fetchRecords();
   }, [selectedCycleId]);
+
+  // Recalculate currently selected draft cycle
+  const requestRecalculateSelectedCycle = () => {
+    if (!selectedCycleId) return;
+    const current = cycles.find(c => c.id === selectedCycleId);
+    if (!current) return;
+    if (current.status !== 'draft') {
+      alert("⚠️ لا يمكن إعادة احتساب كشف تم اعتماده أو قفله.");
+      return;
+    }
+    setGenerateConfirm({ month: current.month, year: current.year, cycleId: current.id, isReplacement: true });
+  };
 
   // Generate new Salary Cycle
   const requestGenerateCycle = () => {
@@ -107,13 +122,19 @@ export const Salaries: React.FC = () => {
     const { month, year, cycleId } = generateConfirm;
     setIsProcessing(true);
     try {
-      // 1. Create Cycle Doc
+      // 1. Fetch latest fresh employee profiles and overtime from DB to ensure new basic salaries are captured
+      const freshEmployees = await dbService.getEmployees(true);
+      const freshOvertimes = await dbService.getOvertimeRecords();
+      setEmployees(freshEmployees);
+      setOvertimes(freshOvertimes);
+
+      // Create Cycle Doc
       const newCycle: SalaryCycleDocument = {
         id: cycleId,
         month,
         year,
         status: 'draft',
-        processedBy: "أحمد مراد - المحاسب المالي",
+        processedBy: "المحاسب المالي",
         processedAt: new Date().toISOString()
       };
 
@@ -123,7 +144,7 @@ export const Salaries: React.FC = () => {
 
       // Fetch all financial transactions for this cycle
       const cycleTransactions = await dbService.getFinancialTransactions(cycleId);
-      
+
       // If replacement, delete old system-generated ones
       if (generateConfirm.isReplacement) {
         for (const t of cycleTransactions) {
@@ -133,8 +154,8 @@ export const Salaries: React.FC = () => {
         }
       }
 
-      // 2. Generate Records for all active employees
-      const activeEmps = employees.filter(e => e.status === 'active');
+      // 2. Generate Records for all active employees using fresh profiles
+      const activeEmps = freshEmployees.filter(e => e.status === 'active');
       const salaryRecords: SalaryRecordDocument[] = [];
 
       // Also get attendance array to reduce queries
@@ -155,7 +176,7 @@ export const Salaries: React.FC = () => {
         );
 
         // Overtime from dedicated overtime entries
-        const empOvs = overtimes.filter(o => o.employeeId === emp.id && o.date.startsWith(cycleId));
+        const empOvs = (freshOvertimes || overtimes).filter(o => o.employeeId === emp.id && o.date.startsWith(cycleId));
         const manualOvsHours = empOvs.reduce((sum, o) => sum + o.hours, 0);
         const manualOvsAmount = empOvs.reduce((sum, o) => sum + o.totalAmount, 0);
 
@@ -181,9 +202,9 @@ export const Salaries: React.FC = () => {
         // 3. Fetch absent count from attendance for this month
         const absentCount = empMonthAttendance.filter(a => a.status === 'absent').length;
         const absentDeduction = Math.round((emp.basicSalary / 26) * absentCount);
-        
+
         let newSysTransactions: import('../../types').EmployeeFinancialTransaction[] = [];
-        
+
         // Add absence transaction if applicable
         if (absentDeduction > 0 && absenceType) {
           const absenceTrans: import('../../types').EmployeeFinancialTransaction = {
@@ -234,7 +255,7 @@ export const Salaries: React.FC = () => {
         // Gather all applied/pending transactions for this employee
         let empTransactions = cycleTransactions.filter(t => t.employeeId === emp.id && t.source !== 'system');
         empTransactions = [...empTransactions, ...newSysTransactions];
-        
+
         // Mark all as applied
         for (const t of empTransactions) {
           if (t.status === 'pending') {
@@ -298,7 +319,7 @@ export const Salaries: React.FC = () => {
     try {
       const fTypes = await dbService.getFinancialTransactionTypes();
       const adjustType = fTypes.find(t => t.name === (adjustmentCategory === 'BONUS' ? 'تسوية راتب' : 'تسوية راتب (سالب)'));
-      
+
       if (!adjustType) {
         alert("نوع تسوية الراتب غير متوفر في الإعدادات");
         return;
@@ -321,13 +342,13 @@ export const Salaries: React.FC = () => {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       };
-      
+
       await dbService.addFinancialTransaction(newTrans);
-      
+
       const newBonuses = editingRecord.bonuses + (adjustmentCategory === 'BONUS' ? Number(adjustmentAmount) : 0);
       const newDeductions = editingRecord.deductions + (adjustmentCategory === 'DEDUCTION' ? Number(adjustmentAmount) : 0);
       const newNetSal = editingRecord.basicSalary + editingRecord.overtimeAmount + newBonuses - newDeductions;
-      
+
       const updatedTransactions = [...(editingRecord.transactions || []), newTrans];
 
       await dbService.updateSalaryRecord(editingRecord.id, {
@@ -336,7 +357,7 @@ export const Salaries: React.FC = () => {
         netSalary: newNetSal,
         transactions: updatedTransactions
       });
-      
+
       setEditingRecord(null);
       await fetchRecords();
     } catch (error) {
@@ -412,6 +433,32 @@ export const Salaries: React.FC = () => {
 
   const activeCycle = cycles.find(c => c.id === selectedCycleId);
 
+  // Check if any employee's current basicSalary in their master profile differs from this draft's records
+  const salaryMismatches = React.useMemo(() => {
+    if (!activeCycle || activeCycle.status !== 'draft' || records.length === 0) return [];
+    return records
+      .map(rec => {
+        const emp = employees.find(e => e.id === rec.employeeId);
+        if (emp && emp.basicSalary !== rec.basicSalary) {
+          return {
+            employeeId: emp.id,
+            employeeName: emp.fullName,
+            oldSalary: rec.basicSalary,
+            newSalary: emp.basicSalary,
+            diff: emp.basicSalary - rec.basicSalary,
+          };
+        }
+        return null;
+      })
+      .filter(Boolean) as Array<{
+        employeeId: string;
+        employeeName: string;
+        oldSalary: number;
+        newSalary: number;
+        diff: number;
+      }>;
+  }, [activeCycle, records, employees]);
+
   return (
     <div className="space-y-6">
       {/* Header section */}
@@ -480,6 +527,17 @@ export const Salaries: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2">
               {activeCycle?.status === 'draft' && (
                 <>
+                  {canCreate && (
+                    <button
+                      onClick={requestRecalculateSelectedCycle}
+                      disabled={isProcessing}
+                      className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm cursor-pointer disabled:opacity-60"
+                      title="إعادة احتساب الكشف لتحديث الرواتب الأساسية ومؤشرات الحضور"
+                    >
+                      <RefreshCw size={15} className={isProcessing ? "animate-spin" : ""} />
+                      <span>تحديث واحتساب المسودة</span>
+                    </button>
+                  )}
                   {canDelete && (
                     <button
                       onClick={() => setDeleteCycleConfirm(true)}
@@ -512,6 +570,48 @@ export const Salaries: React.FC = () => {
             </div>
           </div>
 
+          {/* Salary Discrepancy Alert Banner */}
+          {salaryMismatches.length > 0 && (
+            <div className="bg-gradient-to-l from-amber-50 to-orange-50 border border-amber-300 rounded-2xl p-4 text-amber-900 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-xs animate-fade-in">
+              <div className="flex items-start gap-3">
+                <div className="p-2 bg-amber-100 rounded-xl text-amber-700 mt-0.5 shrink-0">
+                  <AlertCircle size={20} />
+                </div>
+                <div>
+                  <h4 className="font-bold text-xs md:text-sm text-amber-900 flex items-center gap-2">
+                    <span>تنبيه تدقيق محاسبي: رصد تعديل في الراتب الأساسي</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-200 text-amber-800 font-extrabold">
+                      {salaryMismatches.length} {salaryMismatches.length === 1 ? 'موظف' : 'موظفين'}
+                    </span>
+                  </h4>
+                  <p className="text-[11px] text-amber-800 mt-1 leading-relaxed">
+                    تم تعديل الراتب الأساسي لبعض الموظفين في ملفاتهم الشخصية، بينما هذه المسودة ما زالت محتفظة بالراتب المحسوب وقت التوليد الأول:
+                  </p>
+                  <div className="flex flex-wrap gap-2 mt-2">
+                    {salaryMismatches.map(m => (
+                      <span key={m.employeeId} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/90 border border-amber-200 text-[10px] font-semibold text-gray-800 shadow-2xs">
+                        <span className="font-bold">{m.employeeName}:</span>
+                        <span className="text-gray-400 line-through">{formatCurrency(m.oldSalary, currencySymbol)}</span>
+                        <span className="text-emerald-700 font-bold">⬅ {formatCurrency(m.newSalary, currencySymbol)}</span>
+                        <span className="text-xs text-brand-700 font-bold">({m.diff > 0 ? `+${m.diff}` : m.diff})</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              {canCreate && (
+                <button
+                  onClick={requestRecalculateSelectedCycle}
+                  disabled={isProcessing}
+                  className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white rounded-xl font-bold text-xs shadow-md transition-all flex items-center gap-2 shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw size={15} className={isProcessing ? "animate-spin" : ""} />
+                  <span>تحديث ومزامنة المسودة الآن</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Records Table */}
           <div className="bg-white rounded-3xl border border-brand-100 shadow-xs overflow-hidden">
             {records.length === 0 ? (
@@ -543,7 +643,20 @@ export const Salaries: React.FC = () => {
                             <span className="text-[10px] text-gray-400 font-medium">{rec.jobTitle} ({rec.employeeNo})</span>
                           </div>
                         </td>
-                        <td className="p-4.5 font-semibold text-gray-700">{formatCurrency(rec.basicSalary, currencySymbol)}</td>
+                        <td className="p-4.5 font-semibold text-gray-700">
+                          <span>{formatCurrency(rec.basicSalary, currencySymbol)}</span>
+                          {(() => {
+                            const empMaster = employees.find(e => e.id === rec.employeeId);
+                            if (empMaster && empMaster.basicSalary !== rec.basicSalary && activeCycle?.status === 'draft') {
+                              return (
+                                <span className="block text-[10px] text-amber-600 font-bold mt-0.5" title="الراتب في ملف الموظف الحالي تم تعديله">
+                                  الملف: {formatCurrency(empMaster.basicSalary, currencySymbol)}
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
+                        </td>
                         <td className="p-4.5">
                           <span className="font-bold text-brand-900 block">{rec.overtimeHours} ساعة</span>
                           <span className="text-[10px] text-emerald-600 block mt-0.5">+{formatCurrency(rec.overtimeAmount, currencySymbol)}</span>
@@ -674,10 +787,10 @@ export const Salaries: React.FC = () => {
                 <span className="font-bold text-brand-950 block">الصافي المتوقع للراتب:</span>
                 <p className="text-lg font-black text-brand-700">
                   {formatCurrency(
-                    editingRecord.basicSalary + 
-                    editingRecord.overtimeAmount + 
-                    (editingRecord.bonuses + (adjustmentCategory === 'BONUS' ? Number(adjustmentAmount) : 0)) - 
-                    (editingRecord.deductions + (adjustmentCategory === 'DEDUCTION' ? Number(adjustmentAmount) : 0)), 
+                    editingRecord.basicSalary +
+                    editingRecord.overtimeAmount +
+                    (editingRecord.bonuses + (adjustmentCategory === 'BONUS' ? Number(adjustmentAmount) : 0)) -
+                    (editingRecord.deductions + (adjustmentCategory === 'DEDUCTION' ? Number(adjustmentAmount) : 0)),
                     currencySymbol
                   )}
                 </p>
@@ -853,9 +966,9 @@ export const Salaries: React.FC = () => {
       )}
       <ConfirmModal
         isOpen={Boolean(generateConfirm)}
-        title={generateConfirm?.isReplacement ? "تأكيد تحديث الكشف المبدئي" : "تأكيد توليد كشف الرواتب"}
-        description={generateConfirm?.isReplacement ? `سيتم إلغاء المسودة الحالية لشهر (${generateConfirm?.month} - ${generateConfirm?.year}) وإعادة حساب الكشف بالكامل لتضمين أحدث تعديلات الحضور والغياب.` : `سيتم توليد كشف رواتب تلقائي لشهر (${generateConfirm?.month} - ${generateConfirm?.year}) لجميع الموظفين النشطين.`}
-        confirmText={generateConfirm?.isReplacement ? "إعادة الحساب والتحديث" : "توليد الكشف"}
+        title={generateConfirm?.isReplacement ? "تأكيد تحديث الكشف المبدئي ومزامنة الرواتب" : "تأكيد توليد كشف الرواتب"}
+        description={generateConfirm?.isReplacement ? `سيتم تحديث مسودة شهر (${generateConfirm?.month} - ${generateConfirm?.year}) وإعادة حساب الكشف بالكامل بالرواتب الأساسية المحدثة لجميع الموظفين وأحدث سجلات الحضور والغياب والإضافي.` : `سيتم توليد كشف رواتب تلقائي لشهر (${generateConfirm?.month} - ${generateConfirm?.year}) لجميع الموظفين النشطين بالرواتب الأساسية المعتمدة الحالية.`}
+        confirmText={generateConfirm?.isReplacement ? "إعادة الحساب وتحديث الرواتب" : "توليد الكشف"}
         cancelText="إلغاء"
         variant="info"
         onConfirm={handleGenerateCycle}

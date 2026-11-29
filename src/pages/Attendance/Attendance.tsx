@@ -35,6 +35,8 @@ import {
   Moon,
   Sparkles,
   CheckCheck,
+  BookOpen,
+  Info,
 } from 'lucide-react';
 
 const statusLabel: Record<AttendanceStatus, string> = {
@@ -113,6 +115,7 @@ export const Attendance: React.FC = () => {
 
   // Quick Bulk Attendance Modal State & Selection
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
+  const [isAccountingGuideOpen, setIsAccountingGuideOpen] = useState(false);
   const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<string[]>([]);
   const [shiftUpdatingEmpId, setShiftUpdatingEmpId] = useState<string | null>(null);
 
@@ -605,6 +608,15 @@ export const Attendance: React.FC = () => {
               </span>
             )}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setIsAccountingGuideOpen(true)}
+            className="py-2.5 px-4 rounded-2xl bg-white border border-brand-200 text-brand-900 hover:bg-brand-50 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer active:scale-95"
+          >
+            <BookOpen size={17} className="text-gold-600" />
+            <span>الدليل المحاسبي</span>
+          </button>
         </div>
       </div>
 
@@ -885,7 +897,7 @@ export const Attendance: React.FC = () => {
                       <div>
                         <span className="text-gray-400 block mb-0.5">الحضور:</span>
                         <span className="font-bold text-gray-800">
-                          {new Date(rec.checkIn).toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' })}
+                          {rec.checkIn ? new Date(rec.checkIn).toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }) : '—'}
                         </span>
                       </div>
 
@@ -1108,7 +1120,7 @@ export const Attendance: React.FC = () => {
                         <td className="p-4">
                           {rec ? (
                             <span className="font-mono font-semibold text-gray-800" dir="ltr">
-                              {new Date(rec.checkIn).toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' })}
+                              {rec.checkIn ? new Date(rec.checkIn).toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }) : '—'}
                             </span>
                           ) : (
                             <span className="text-gray-400">—</span>
@@ -1283,6 +1295,125 @@ export const Attendance: React.FC = () => {
       )}
 
       {/* Quick Bulk Attendance Modal */}
+      {isAccountingGuideOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-brand-950/70 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-3xl shadow-2xl border border-brand-100 max-w-4xl w-full overflow-hidden my-6">
+            <div className="flex items-center justify-between px-5 sm:px-7 py-4 border-b border-brand-100 bg-gradient-to-l from-brand-950 to-brand-900 text-white">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-gold-400/20 text-gold-300 flex items-center justify-center">
+                  <BookOpen size={21} />
+                </div>
+                <div>
+                  <h2 className="font-black text-base sm:text-lg">الدليل المحاسبي للتحضير والرواتب</h2>
+                  <p className="text-[11px] text-brand-200 mt-0.5">مرجع سريع لفهم أثر كل سجل على كشف الراتب</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAccountingGuideOpen(false)}
+                className="p-2 rounded-xl hover:bg-white/10 text-brand-200 hover:text-white cursor-pointer"
+                aria-label="إغلاق الدليل المحاسبي"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-7 space-y-6 text-right max-h-[75vh] overflow-y-auto" dir="rtl">
+              <div className="p-4 rounded-2xl bg-blue-50 border border-blue-100 flex gap-3 items-start">
+                <Info size={19} className="text-blue-600 shrink-0 mt-0.5" />
+                <p className="text-xs leading-6 text-blue-900">
+                  كشف الراتب يعتمد على سجلات موثقة. الموظف الذي لم يتم تأكيد حضوره في التحضير الجماعي يُسجل غائباً،
+                  بينما الموظف الذي لم ينتهِ تحضيره بعد يجب ألا يُغلق يومه قبل المراجعة.
+                </p>
+              </div>
+
+              <section>
+                <h3 className="font-black text-brand-950 text-sm mb-3">دورة السجل من الحضور إلى الراتب</h3>
+                <div className="grid grid-cols-1 md:grid-cols-5 gap-2 text-[11px]">
+                  {[
+                    ['1', 'فتح اليوم', 'يتم اختيار التاريخ والموظفين النشطين.'],
+                    ['2', 'تأكيد الحضور', 'حضور أو حضور جماعي مع أوقات الوردية.'],
+                    ['3', 'تثبيت الغياب', 'غير المؤكد في التحضير الجماعي يحفظ كغائب.'],
+                    ['4', 'مراجعة الشهر', 'تضاف الإجازات والخصومات والإضافي قبل التوليد.'],
+                    ['5', 'توليد الكشف', 'يحسب الصافي ويحفظ نسخة محاسبية قابلة للاعتماد.'],
+                  ].map(([number, title, description]) => (
+                    <div key={number} className="rounded-2xl border border-gray-200 bg-gray-50 p-3">
+                      <span className="w-6 h-6 rounded-full bg-brand-950 text-gold-300 flex items-center justify-center font-black mb-2">{number}</span>
+                      <p className="font-black text-gray-800">{title}</p>
+                      <p className="text-gray-500 leading-5 mt-1">{description}</p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section>
+                <h3 className="font-black text-brand-950 text-sm mb-3">أثر الحالات على الحساب</h3>
+                <div className="overflow-hidden rounded-2xl border border-gray-200">
+                  <table className="w-full text-[11px] text-right">
+                    <thead className="bg-brand-50 text-brand-950">
+                      <tr><th className="p-3">الحالة</th><th className="p-3">ما يتم حفظه</th><th className="p-3">الأثر على الراتب</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      <tr><td className="p-3 font-bold text-emerald-700">حاضر / تم الانصراف</td><td className="p-3">وقت الحضور والانصراف وساعات العمل</td><td className="p-3">لا يوجد خصم غياب</td></tr>
+                      <tr><td className="p-3 font-bold text-red-700">غائب</td><td className="p-3">سجل غياب صريح بدون وقت دخول</td><td className="p-3">خصم يوم الغياب</td></tr>
+                      <tr><td className="p-3 font-bold text-amber-700">تأخير</td><td className="p-3">دقائق التأخير وساعات الخصم</td><td className="p-3">خصم التأخير إذا تجاوز الحد المعتمد</td></tr>
+                      <tr><td className="p-3 font-bold text-blue-700">إجازة معتمدة</td><td className="p-3">استثناء موثق قبل توليد الكشف</td><td className="p-3">لا تُعامل كغياب</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-4 rounded-2xl bg-red-50 border border-red-100">
+                  <h3 className="font-black text-red-900 text-sm mb-2">معادلات الخصم</h3>
+                  <div className="space-y-2 text-xs text-red-900 leading-6">
+                    <p><b>خصم الغياب:</b> الراتب الأساسي ÷ 26 × عدد أيام الغياب.</p>
+                    <p><b>خصم التأخير:</b> ساعات الخصم × الأجر الأساسي بالساعة.</p>
+                    <p><b>الأجر بالساعة:</b> الراتب الأساسي ÷ 26 ÷ ساعات العمل اليومية.</p>
+                  </div>
+                </div>
+                <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-100">
+                  <h3 className="font-black text-emerald-900 text-sm mb-2">معادلة الصافي</h3>
+                  <p className="text-xs text-emerald-900 leading-7">
+                    صافي الراتب = الأساسي + الإضافي + المكافآت − الخصومات − السلف والاستقطاعات.
+                  </p>
+                  <p className="text-[11px] text-emerald-800 mt-2">تأكد أن نوع الحركة المالية مصنف «خصم» وليس «مكافأة».</p>
+                </div>
+              </section>
+
+              <section>
+                <h3 className="font-black text-brand-950 text-sm mb-3">قائمة المراجعة قبل اعتماد الكشف</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-gray-700">
+                  {[
+                    'تأكد من تسجيل حضور جميع الموظفين أو تثبيت الغياب.',
+                    'أدخل الإجازات والعطل قبل توليد كشف الرواتب.',
+                    'راجع التأخير والإضافي والخصومات اليدوية للشهر.',
+                    'أعد توليد المسودة بعد أي تعديل على الحضور أو الراتب.',
+                    'لا تعتمد الكشف قبل مطابقة الإجمالي والصافي مع السجلات.',
+                    'بعد الاعتماد استخدم تسوية راتب موثقة بدلاً من التعديل الصامت.',
+                  ].map((item) => (
+                    <div key={item} className="flex items-start gap-2 p-3 rounded-xl bg-gray-50 border border-gray-100">
+                      <CheckCircle2 size={15} className="text-emerald-600 shrink-0 mt-0.5" />
+                      <span>{item}</span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <div className="pt-1 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setIsAccountingGuideOpen(false)}
+                  className="py-2.5 px-6 rounded-xl bg-brand-950 text-white hover:bg-brand-900 font-bold text-xs cursor-pointer"
+                >
+                  فهمت، إغلاق الدليل
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <QuickBulkAttendanceModal
         isOpen={isBulkModalOpen}
         onClose={() => setIsBulkModalOpen(false)}

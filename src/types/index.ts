@@ -103,7 +103,8 @@ export interface AttendanceDocument {
   employeeId: string;
   employeeName: string;
   date: string; // YYYY-MM-DD
-  checkIn: string; // ISO string
+  // Absent records intentionally have no check-in timestamp.
+  checkIn?: string; // ISO string
   checkOut?: string; // ISO string
   workingHours: number;
   status: AttendanceStatus;
@@ -183,6 +184,10 @@ export interface SalaryRecordDocument {
   basicSalary: number;
   overtimeHours: number;
   overtimeAmount: number;
+  presentDays?: number;
+  absentDays?: number;
+  absenceDeduction?: number;
+  lateDeduction?: number;
   bonuses: number;
   deductions: number;
   advances: number;

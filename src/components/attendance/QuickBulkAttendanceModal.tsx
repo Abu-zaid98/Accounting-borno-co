@@ -253,6 +253,41 @@ export const QuickBulkAttendanceModal: React.FC<QuickBulkAttendanceModalProps> =
       const newAttendanceRecords: AttendanceDocument[] = [];
       const employeeUpdatePromises: Promise<void>[] = [];
 
+      // This action finalizes the selected date for the active roster: anyone
+      // not confirmed as present is recorded explicitly as absent. Keeping an
+      // absence row is important because payroll must distinguish "absent"
+      // from "no attendance row exists".
+      const selectedEmployeeIdsSet = new Set(targetRows.map((row) => row.employeeId));
+      const existingEmployeeIds = new Set(attendance.map((record) => record.employeeId));
+
+      for (const row of rows) {
+        if (selectedEmployeeIdsSet.has(row.employeeId) || existingEmployeeIds.has(row.employeeId)) continue;
+
+        const shiftTimes = getShiftTimes(row.shiftType, row.employee);
+        newAttendanceRecords.push({
+          id: `${row.employeeId}_${selectedDate}`,
+          employeeId: row.employeeId,
+          employeeName: row.employee.fullName,
+          date: selectedDate,
+          workingHours: 0,
+          status: 'absent',
+          shiftType: row.shiftType,
+          scheduledStartTime: shiftTimes.start,
+          scheduledEndTime: shiftTimes.end,
+          temporaryExits: [],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          auditTrail: [{
+            id: `audit_${Date.now()}_${row.employeeId}_absent`,
+            action: 'mark_absent',
+            changedBy: 'system',
+            changedAt: nowIso,
+            after: { status: 'absent', shiftType: row.shiftType },
+            reason: 'لم يتم تأكيد الحضور أثناء إغلاق التحضير الجماعي',
+          }],
+        });
+      }
+
       for (const row of targetRows) {
         const shiftTimes = getShiftTimes(row.shiftType, row.employee);
         const checkInIso = createIsoTimestamp(selectedDate, row.checkInTime);

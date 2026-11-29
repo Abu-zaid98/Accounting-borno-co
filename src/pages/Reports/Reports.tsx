@@ -358,7 +358,7 @@ export const Reports: React.FC = () => {
                       <td className="p-3 border font-semibold text-gray-800">{a.employeeName}</td>
                       <td className="p-3 border text-gray-600">{a.date}</td>
                       <td className="p-3 border text-gray-500">
-                        {a.status !== 'absent' ? new Date(a.checkIn).toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }) : '—'}
+                        {a.checkIn ? new Date(a.checkIn).toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }) : '—'}
                       </td>
                       <td className="p-3 border text-gray-500">
                         {a.checkOut ? new Date(a.checkOut).toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }) : '—'}

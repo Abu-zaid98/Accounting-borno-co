@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { dbService } from '../../services/db';
 import { useSettings } from '../../context/SettingsContext';
-import type { EmployeeDocument, SalaryCycleDocument, SalaryRecordDocument, OvertimeDocument } from '../../types';
+import type { EmployeeDocument, SalaryCycleDocument, SalaryRecordDocument, OvertimeDocument, AttendanceDocument } from '../../types';
 import { useReactToPrint } from 'react-to-print';
 import { formatCurrency } from '../../utils/currency';
 import { ConfirmModal } from '../../components/ui/ConfirmModal';
@@ -158,8 +158,60 @@ export const Salaries: React.FC = () => {
       const activeEmps = freshEmployees.filter(e => e.status === 'active');
       const salaryRecords: SalaryRecordDocument[] = [];
 
-      // Also get attendance array to reduce queries
-      const monthlyAttendance = await dbService.getAttendance();
+      // Also get attendance array to reduce queries. Before calculating pay,
+      // materialize missing attendance as explicit absence for past operational
+      // dates. This repairs historical days where the quick-attendance flow
+      // only showed "not attended" without persisting an absent record.
+      let monthlyAttendance = await dbService.getAttendance();
+      const today = new Date().toISOString().split('T')[0];
+      const monthAttendance = monthlyAttendance.filter(a => a.date.startsWith(cycleId));
+      const operationalPastDates = Array.from(new Set(
+        monthAttendance
+          .filter(a => a.date < today)
+          .map(a => a.date)
+      ));
+
+      const missingAbsenceRecords: AttendanceDocument[] = [];
+      for (const date of operationalPastDates) {
+        const recordedEmployeeIds = new Set(
+          monthAttendance.filter(a => a.date === date).map(a => a.employeeId)
+        );
+
+        for (const emp of activeEmps) {
+          // Do not create an absence before the employee's hire date.
+          if (emp.hireDate && emp.hireDate > date) continue;
+          if (recordedEmployeeIds.has(emp.id)) continue;
+
+          const shiftType = emp.shiftType || settings?.shiftType || 'morning';
+          const shift = settings?.shifts?.[shiftType];
+          const absentRecord: AttendanceDocument = {
+            id: `${emp.id}_${date}`,
+            employeeId: emp.id,
+            employeeName: emp.fullName,
+            date,
+            workingHours: 0,
+            status: 'absent',
+            shiftType,
+            scheduledStartTime: shift?.workStartTime || settings?.workStartTime || '09:00',
+            scheduledEndTime: shift?.workEndTime || settings?.workEndTime || '18:00',
+            temporaryExits: [],
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            auditTrail: [{
+              id: `audit_${Date.now()}_${emp.id}_${date}`,
+              action: 'mark_absent',
+              changedBy: 'system',
+              changedAt: new Date().toISOString(),
+              after: { status: 'absent', date },
+              reason: 'تم إنشاء الغياب تلقائياً أثناء توليد كشف الرواتب لعدم وجود سجل حضور',
+            }],
+          };
+
+          await dbService.recordAttendance(absentRecord);
+          missingAbsenceRecords.push(absentRecord);
+        }
+      }
+      monthlyAttendance = [...monthlyAttendance, ...missingAbsenceRecords];
 
       for (const emp of activeEmps) {
         // Calculate hourly rate for this employee
@@ -266,6 +318,14 @@ export const Salaries: React.FC = () => {
 
         const totalBonuses = empTransactions.filter(t => t.category === 'BONUS').reduce((s, t) => s + t.amount, 0);
         const totalDeductions = empTransactions.filter(t => t.category === 'DEDUCTION').reduce((s, t) => s + t.amount, 0);
+        const presentDays = empMonthAttendance.filter(a => a.status !== 'absent').length;
+        const absentDays = empMonthAttendance.filter(a => a.status === 'absent').length;
+        const absenceDeduction = empTransactions
+          .filter(t => t.category === 'DEDUCTION' && t.typeName === 'حسم غياب')
+          .reduce((s, t) => s + t.amount, 0);
+        const lateDeduction = empTransactions
+          .filter(t => t.category === 'DEDUCTION' && t.typeName === 'حسم تأخير دوام')
+          .reduce((s, t) => s + t.amount, 0);
 
         const netSal = emp.basicSalary + totalOvsAmount + totalBonuses - totalDeductions;
 
@@ -279,6 +339,10 @@ export const Salaries: React.FC = () => {
           basicSalary: emp.basicSalary,
           overtimeHours: totalOvsHours,
           overtimeAmount: totalOvsAmount,
+          presentDays,
+          absentDays,
+          absenceDeduction,
+          lateDeduction,
           bonuses: totalBonuses,
           deductions: totalDeductions,
           netSalary: netSal,
@@ -626,6 +690,7 @@ export const Salaries: React.FC = () => {
                   <thead>
                     <tr className="bg-brand-50/50 border-b border-brand-100 text-xs font-bold text-gray-500">
                       <th className="p-4.5">الموظف</th>
+                      <th className="p-4.5">أيام الحضور / الغياب</th>
                       <th className="p-4.5">الراتب الأساسي</th>
                       <th className="p-4.5">الدوام الإضافي (ساعات/قيمة)</th>
                       <th className="p-4.5">المكافآت</th>
@@ -642,6 +707,10 @@ export const Salaries: React.FC = () => {
                             <span className="block">{rec.employeeName}</span>
                             <span className="text-[10px] text-gray-400 font-medium">{rec.jobTitle} ({rec.employeeNo})</span>
                           </div>
+                        </td>
+                        <td className="p-4.5">
+                          <span className="block font-bold text-emerald-700">حضور: {rec.presentDays ?? 0} يوم</span>
+                          <span className="block text-red-600 text-[10px] mt-1">غياب: {rec.absentDays ?? 0} يوم</span>
                         </td>
                         <td className="p-4.5 font-semibold text-gray-700">
                           <span>{formatCurrency(rec.basicSalary, currencySymbol)}</span>
@@ -662,7 +731,11 @@ export const Salaries: React.FC = () => {
                           <span className="text-[10px] text-emerald-600 block mt-0.5">+{formatCurrency(rec.overtimeAmount, currencySymbol)}</span>
                         </td>
                         <td className="p-4.5 font-bold text-green-700">+{formatCurrency(rec.bonuses, currencySymbol)}</td>
-                        <td className="p-4.5 font-bold text-red-600">-{formatCurrency(rec.deductions, currencySymbol)}</td>
+                        <td className="p-4.5 font-bold text-red-600">
+                          <span className="block">-{formatCurrency(rec.deductions, currencySymbol)}</span>
+                          <span className="block text-[10px] font-semibold text-red-500 mt-1">غياب: {formatCurrency(rec.absenceDeduction ?? 0, currencySymbol)}</span>
+                          {(rec.lateDeduction ?? 0) > 0 && <span className="block text-[10px] font-semibold text-orange-600 mt-0.5">تأخير: {formatCurrency(rec.lateDeduction ?? 0, currencySymbol)}</span>}
+                        </td>
                         <td className="p-4.5 font-black text-sm text-brand-950 bg-brand-50/10">
                           {formatCurrency(rec.netSalary, currencySymbol)}
                         </td>
@@ -892,6 +965,25 @@ export const Salaries: React.FC = () => {
                         <td className="p-3 text-gray-500">الأجر الشهري المتفق عليه في العقد الرسمي</td>
                         <td className="p-3 text-left font-semibold text-gray-700">{formatCurrency(viewingPayslip.basicSalary, currencySymbol)}</td>
                       </tr>
+                      <tr className="bg-gray-50">
+                        <td className="p-3 font-bold text-gray-800">ملخص أيام الدوام</td>
+                        <td className="p-3 text-gray-500">حضور: {viewingPayslip.presentDays ?? 0} يوم — غياب: {viewingPayslip.absentDays ?? 0} يوم</td>
+                        <td className="p-3 text-left font-semibold text-gray-700">—</td>
+                      </tr>
+                      {(viewingPayslip.absenceDeduction ?? 0) > 0 && (
+                        <tr>
+                          <td className="p-3 font-bold text-red-800">خصم الغياب</td>
+                          <td className="p-3 text-gray-500">{viewingPayslip.absentDays ?? 0} يوم غياب × الراتب الأساسي ÷ 26</td>
+                          <td className="p-3 text-left font-semibold text-red-600">-{formatCurrency(viewingPayslip.absenceDeduction ?? 0, currencySymbol)}</td>
+                        </tr>
+                      )}
+                      {(viewingPayslip.lateDeduction ?? 0) > 0 && (
+                        <tr>
+                          <td className="p-3 font-bold text-orange-800">خصم التأخير</td>
+                          <td className="p-3 text-gray-500">حسم ساعات التأخير المسجلة في الحضور</td>
+                          <td className="p-3 text-left font-semibold text-orange-600">-{formatCurrency(viewingPayslip.lateDeduction ?? 0, currencySymbol)}</td>
+                        </tr>
+                      )}
                       <tr>
                         <td className="p-3 font-bold text-gray-800">أجور الساعات الإضافية</td>
                         <td className="p-3 text-gray-500">إجمالي {viewingPayslip.overtimeHours} ساعة دوام إضافي معتمد</td>

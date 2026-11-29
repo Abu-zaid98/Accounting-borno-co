@@ -373,7 +373,7 @@ export const QuickManualModal: React.FC<QuickManualModalProps> = ({
                       <div className="text-[11px] text-gray-500 flex items-center gap-2 mt-0.5">
                         <span>
                           دخول:{' '}
-                          {log.status !== 'absent'
+                          {log.checkIn
                             ? new Date(log.checkIn).toLocaleTimeString('ar-SA', {
                                 hour: '2-digit',
                                 minute: '2-digit',

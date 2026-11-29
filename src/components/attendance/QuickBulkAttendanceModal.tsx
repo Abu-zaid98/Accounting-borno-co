@@ -73,7 +73,7 @@ export const QuickBulkAttendanceModal: React.FC<QuickBulkAttendanceModalProps> =
   const eveningStart = settings?.shifts?.evening?.workStartTime || '12:00';
   const eveningEnd = settings?.shifts?.evening?.workEndTime || '20:00';
 
-  const getShiftTimes = (shift: ShiftType, _emp?: EmployeeDocument) => {
+  const getShiftTimes = (shift: ShiftType) => {
     if (shift === 'evening') {
       return {
         start: eveningStart,
@@ -110,7 +110,7 @@ export const QuickBulkAttendanceModal: React.FC<QuickBulkAttendanceModalProps> =
         : !alreadyAttended; // Default to unrecorded employees
 
       const empShift: ShiftType = emp.shiftType || 'morning';
-      const shiftTimes = getShiftTimes(empShift, emp);
+      const shiftTimes = getShiftTimes(empShift);
 
       return {
         employeeId: emp.id,
@@ -134,12 +134,13 @@ export const QuickBulkAttendanceModal: React.FC<QuickBulkAttendanceModalProps> =
     setBulkShiftStrategy(strategy);
     setRows((prev) =>
       prev.map((row) => {
-        let newShift: ShiftType = row.shiftType;
-        if (strategy === 'morning') newShift = 'morning';
-        else if (strategy === 'evening') newShift = 'evening';
-        else newShift = row.employee.shiftType || 'morning';
+        const newShift: ShiftType = strategy === 'morning'
+          ? 'morning'
+          : strategy === 'evening'
+            ? 'evening'
+            : row.employee.shiftType || 'morning';
 
-        const times = getShiftTimes(newShift, row.employee);
+        const times = getShiftTimes(newShift);
 
         return {
           ...row,
@@ -169,7 +170,7 @@ export const QuickBulkAttendanceModal: React.FC<QuickBulkAttendanceModalProps> =
     setRows((prev) =>
       prev.map((r) => {
         if (r.employeeId !== employeeId) return r;
-        const times = getShiftTimes(shift, r.employee);
+        const times = getShiftTimes(shift);
         return {
           ...r,
           shiftType: shift,
@@ -187,7 +188,7 @@ export const QuickBulkAttendanceModal: React.FC<QuickBulkAttendanceModalProps> =
     setRows((prev) =>
       prev.map((r) => {
         if (r.employeeId !== employeeId) return r;
-        const times = getShiftTimes(r.shiftType, r.employee);
+        const times = getShiftTimes(r.shiftType);
         return {
           ...r,
           checkInTime: time,
@@ -202,7 +203,7 @@ export const QuickBulkAttendanceModal: React.FC<QuickBulkAttendanceModalProps> =
     setRows((prev) =>
       prev.map((r) => {
         if (r.employeeId !== employeeId) return r;
-        const times = getShiftTimes(r.shiftType, r.employee);
+        const times = getShiftTimes(r.shiftType);
         return {
           ...r,
           checkOutTime: time,
@@ -263,7 +264,7 @@ export const QuickBulkAttendanceModal: React.FC<QuickBulkAttendanceModalProps> =
       for (const row of rows) {
         if (selectedEmployeeIdsSet.has(row.employeeId) || existingEmployeeIds.has(row.employeeId)) continue;
 
-        const shiftTimes = getShiftTimes(row.shiftType, row.employee);
+        const shiftTimes = getShiftTimes(row.shiftType);
         newAttendanceRecords.push({
           id: `${row.employeeId}_${selectedDate}`,
           employeeId: row.employeeId,
@@ -289,7 +290,7 @@ export const QuickBulkAttendanceModal: React.FC<QuickBulkAttendanceModalProps> =
       }
 
       for (const row of targetRows) {
-        const shiftTimes = getShiftTimes(row.shiftType, row.employee);
+        const shiftTimes = getShiftTimes(row.shiftType);
         const checkInIso = createIsoTimestamp(selectedDate, row.checkInTime);
         const checkOutIso = createIsoTimestamp(selectedDate, row.checkOutTime);
         const workingHours = calculateWorkingHours(checkInIso, checkOutIso, []);

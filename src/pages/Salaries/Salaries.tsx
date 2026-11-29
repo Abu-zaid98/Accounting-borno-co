@@ -23,6 +23,7 @@ export const Salaries: React.FC = () => {
   const [cycles, setCycles] = useState<SalaryCycleDocument[]>([]);
   const [selectedCycleId, setSelectedCycleId] = useState<string>('');
   const [records, setRecords] = useState<SalaryRecordDocument[]>([]);
+  const [attendanceLogs, setAttendanceLogs] = useState<AttendanceDocument[]>([]);
   const [employees, setEmployees] = useState<EmployeeDocument[]>([]);
   const [overtimes, setOvertimes] = useState<OvertimeDocument[]>([]);
 
@@ -46,6 +47,46 @@ export const Salaries: React.FC = () => {
   // Print Ref
   const printComponentRef = useRef<HTMLDivElement>(null);
 
+  // Build display details from attendance as a compatibility layer for salary
+  // records created before attendance-day and lateness fields were persisted.
+  const getAttendanceDetails = (record: SalaryRecordDocument, sourceLogs = attendanceLogs): SalaryRecordDocument => {
+    const logs = sourceLogs.filter(
+      (a) => a.employeeId === record.employeeId && a.date.startsWith(record.cycleId)
+    );
+    if (logs.length === 0) return record;
+
+    const dailyHours = settings?.dailyWorkingHours || 8;
+    const presentDays = logs.filter((a) => a.status !== 'absent').length;
+    const absentDays = logs.filter((a) => a.status === 'absent').length;
+    const lateMinutes = logs.reduce((sum, a) => sum + (a.lateMinutes || 0), 0);
+    const lateHoursRaw = logs.reduce(
+      (sum, a) => sum + (a.lateDeductionHours || ((a.lateMinutes || 0) > 30 ? (a.lateMinutes || 0) / 60 : 0)),
+      0
+    );
+    const lateHours = Math.round(lateHoursRaw * 100) / 100;
+    const absenceDeduction = Math.round((record.basicSalary / 26) * absentDays);
+    const lateDeduction = Math.round(lateHoursRaw * (record.basicSalary / 26 / dailyHours));
+    const displayedAbsenceDeduction = Math.max(record.absenceDeduction ?? 0, absenceDeduction);
+    const displayedLateDeduction = Math.max(record.lateDeduction ?? 0, lateDeduction);
+    const calculatedSystemDeductions = displayedAbsenceDeduction + displayedLateDeduction;
+    // Older salary snapshots may contain only the absence deduction. Add the
+    // missing lateness amount to the displayed total and net without waiting
+    // for a destructive delete/recreate operation.
+    const missingDeduction = Math.max(0, calculatedSystemDeductions - (record.deductions || 0));
+
+    return {
+      ...record,
+      presentDays,
+      absentDays,
+      lateMinutes,
+      lateHours,
+      absenceDeduction: displayedAbsenceDeduction,
+      lateDeduction: displayedLateDeduction,
+      deductions: (record.deductions || 0) + missingDeduction,
+      netSalary: (record.netSalary || 0) - missingDeduction,
+    };
+  };
+
   const fetchBaseData = async () => {
     try {
       const cycs = await dbService.getSalaryCycles();
@@ -68,8 +109,12 @@ export const Salaries: React.FC = () => {
     if (!selectedCycleId) return;
     try {
       const recs = await dbService.getSalaryRecords(selectedCycleId);
-      setRecords(recs);
-      const emps = await dbService.getEmployees(true);
+      const [atts, emps] = await Promise.all([
+        dbService.getAttendance(),
+        dbService.getEmployees(true),
+      ]);
+      setAttendanceLogs(atts);
+      setRecords(recs.map((record) => getAttendanceDetails(record, atts)));
       setEmployees(emps);
     } catch (error) {
       console.error(error);
@@ -246,8 +291,14 @@ export const Salaries: React.FC = () => {
 
         // 2. Calculate late deduction from attendance records
         // For late > 30 mins: lateDeductionHours was computed
+        const totalLateMinutes = empMonthAttendance.reduce(
+          (sum, a) => sum + (a.lateMinutes || 0), 0
+        );
+        // Rebuild the deductible hours from late minutes as a compatibility
+        // fallback for attendance records created before lateDeductionHours
+        // was persisted correctly.
         const totalLateHours = empMonthAttendance.reduce(
-          (sum, a) => sum + (a.lateDeductionHours || 0), 0
+          (sum, a) => sum + (a.lateDeductionHours || ((a.lateMinutes || 0) > 30 ? (a.lateMinutes || 0) / 60 : 0)), 0
         );
         const lateDeductionAmount = Math.round(totalLateHours * hourlyRate);
 
@@ -255,7 +306,7 @@ export const Salaries: React.FC = () => {
         const absentCount = empMonthAttendance.filter(a => a.status === 'absent').length;
         const absentDeduction = Math.round((emp.basicSalary / 26) * absentCount);
 
-        let newSysTransactions: import('../../types').EmployeeFinancialTransaction[] = [];
+        const newSysTransactions: import('../../types').EmployeeFinancialTransaction[] = [];
 
         // Add absence transaction if applicable
         if (absentDeduction > 0 && absenceType) {
@@ -281,8 +332,16 @@ export const Salaries: React.FC = () => {
         }
 
         // Add late deduction transaction if applicable
-        const lateType = fTypes.find(t => t.name === 'حسم تأخير دوام');
-        if (lateDeductionAmount > 0 && lateType) {
+        // Keep payroll generation functional even if an older database does
+        // not contain the system transaction type yet.
+        const lateType = fTypes.find(t => t.name === 'حسم تأخير دوام') ?? {
+          id: 'type-8',
+          name: 'حسم تأخير دوام',
+          category: 'DEDUCTION' as const,
+          isSystem: true,
+          createdAt: new Date().toISOString(),
+        };
+        if (lateDeductionAmount > 0) {
           const lateTrans: import('../../types').EmployeeFinancialTransaction = {
             id: `ft_sys_late_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
             employeeId: emp.id,
@@ -290,7 +349,7 @@ export const Salaries: React.FC = () => {
             typeId: lateType.id,
             typeName: lateType.name,
             category: lateType.category,
-            title: `حسم تأخير دوام (${Math.round(totalLateHours * 10) / 10} ساعة)`,
+            title: `حسم تأخير دوام (${totalLateMinutes} دقيقة / ${Math.round(totalLateHours * 100) / 100} ساعة)`,
             amount: lateDeductionAmount,
             date: new Date().toISOString().split('T')[0],
             monthCycle: cycleId,
@@ -324,8 +383,10 @@ export const Salaries: React.FC = () => {
           .filter(t => t.category === 'DEDUCTION' && t.typeName === 'حسم غياب')
           .reduce((s, t) => s + t.amount, 0);
         const lateDeduction = empTransactions
-          .filter(t => t.category === 'DEDUCTION' && t.typeName === 'حسم تأخير دوام')
+          .filter(t => t.category === 'DEDUCTION' && (t.typeName.includes('تأخير') || t.title.includes('تأخير')))
           .reduce((s, t) => s + t.amount, 0);
+        const lateMinutes = empMonthAttendance.reduce((s, a) => s + (a.lateMinutes || 0), 0);
+        const lateHours = Math.round((lateMinutes / 60) * 100) / 100;
 
         const netSal = emp.basicSalary + totalOvsAmount + totalBonuses - totalDeductions;
 
@@ -343,6 +404,8 @@ export const Salaries: React.FC = () => {
           absentDays,
           absenceDeduction,
           lateDeduction,
+          lateMinutes,
+          lateHours,
           bonuses: totalBonuses,
           deductions: totalDeductions,
           netSalary: netSal,
@@ -711,6 +774,7 @@ export const Salaries: React.FC = () => {
                         <td className="p-4.5">
                           <span className="block font-bold text-emerald-700">حضور: {rec.presentDays ?? 0} يوم</span>
                           <span className="block text-red-600 text-[10px] mt-1">غياب: {rec.absentDays ?? 0} يوم</span>
+                          {(rec.lateMinutes ?? 0) > 0 && <span className="block text-orange-600 text-[10px] mt-1">تأخير: {rec.lateMinutes} دقيقة</span>}
                         </td>
                         <td className="p-4.5 font-semibold text-gray-700">
                           <span>{formatCurrency(rec.basicSalary, currencySymbol)}</span>
@@ -734,7 +798,7 @@ export const Salaries: React.FC = () => {
                         <td className="p-4.5 font-bold text-red-600">
                           <span className="block">-{formatCurrency(rec.deductions, currencySymbol)}</span>
                           <span className="block text-[10px] font-semibold text-red-500 mt-1">غياب: {formatCurrency(rec.absenceDeduction ?? 0, currencySymbol)}</span>
-                          {(rec.lateDeduction ?? 0) > 0 && <span className="block text-[10px] font-semibold text-orange-600 mt-0.5">تأخير: {formatCurrency(rec.lateDeduction ?? 0, currencySymbol)}</span>}
+                          {(rec.lateMinutes ?? 0) > 0 && <span className="block text-[10px] font-semibold text-orange-600 mt-0.5">تأخير: {rec.lateMinutes} د ({rec.lateHours} س) / {formatCurrency(rec.lateDeduction ?? 0, currencySymbol)}</span>}
                         </td>
                         <td className="p-4.5 font-black text-sm text-brand-950 bg-brand-50/10">
                           {formatCurrency(rec.netSalary, currencySymbol)}
@@ -977,10 +1041,10 @@ export const Salaries: React.FC = () => {
                           <td className="p-3 text-left font-semibold text-red-600">-{formatCurrency(viewingPayslip.absenceDeduction ?? 0, currencySymbol)}</td>
                         </tr>
                       )}
-                      {(viewingPayslip.lateDeduction ?? 0) > 0 && (
+                      {(viewingPayslip.lateMinutes ?? 0) > 0 && (
                         <tr>
                           <td className="p-3 font-bold text-orange-800">خصم التأخير</td>
-                          <td className="p-3 text-gray-500">حسم ساعات التأخير المسجلة في الحضور</td>
+                          <td className="p-3 text-gray-500">{viewingPayslip.lateMinutes} دقيقة ({viewingPayslip.lateHours ?? 0} ساعة) مسجلة في الحضور</td>
                           <td className="p-3 text-left font-semibold text-orange-600">-{formatCurrency(viewingPayslip.lateDeduction ?? 0, currencySymbol)}</td>
                         </tr>
                       )}

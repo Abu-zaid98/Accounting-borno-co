@@ -104,8 +104,13 @@ export const MonthlyHoursHub: React.FC = () => {
         const actualHours = Number(
           logs.reduce((sum, a) => sum + (a.workingHours || 0), 0).toFixed(1)
         );
-        const presentDays = logs.filter((a) => a.status === 'present').length;
-        const lateDays = logs.filter((a) => a.status === 'late').length;
+        // A completed shift is still a present day. The old calculation only
+        // counted status=present, which made checked_out employees show 0 days
+        // despite having recorded working hours.
+        const presentDays = logs.filter((a) => a.status !== 'absent').length;
+        const lateMinutes = logs.reduce((sum, a) => sum + (a.lateMinutes || 0), 0);
+        const lateHours = Number((lateMinutes / 60).toFixed(2));
+        const lateDays = logs.filter((a) => (a.lateMinutes || 0) > 0 || a.status === 'late').length;
         const absentDays = logs.filter((a) => a.status === 'absent').length;
 
         // Overtime for this employee this month
@@ -118,6 +123,13 @@ export const MonthlyHoursHub: React.FC = () => {
           (t) => t.employeeId === emp.id && t.category === 'DEDUCTION'
         );
         const totalDeductions = empDeductions.reduce((sum, t) => sum + (t.amount || 0), 0);
+        const hourlyRate = (emp.basicSalary / 26) / standardDailyHours;
+        const calculatedLateDeduction = Math.round(
+          logs.reduce((sum, a) => sum + (a.lateDeductionHours || ((a.lateMinutes || 0) > 30 ? (a.lateMinutes || 0) / 60 : 0)), 0) * hourlyRate
+        );
+        const lateTransactionDeduction = empDeductions
+          .filter((t) => t.typeName.includes('تأخير') || t.title.includes('تأخير'))
+          .reduce((sum, t) => sum + (t.amount || 0), 0);
 
         // Percentage achieved of target
         const percentage = Math.min(
@@ -130,6 +142,9 @@ export const MonthlyHoursHub: React.FC = () => {
           actualHours,
           presentDays,
           lateDays,
+          lateMinutes,
+          lateHours,
+          lateDeduction: Math.max(calculatedLateDeduction, lateTransactionDeduction),
           absentDays,
           totalOtHours,
           totalOtAmount,
@@ -317,6 +332,7 @@ export const MonthlyHoursHub: React.FC = () => {
                 <div className="bg-amber-50 text-amber-800 p-1.5 rounded-lg font-bold">
                   <span>تأخر</span>
                   <p className="text-xs">{summary.lateDays} يوم</p>
+                  {summary.lateMinutes > 0 && <small className="block text-[9px]">{summary.lateMinutes} د / {summary.lateHours} س</small>}
                 </div>
                 <div className="bg-rose-50 text-rose-800 p-1.5 rounded-lg font-bold">
                   <span>غياب</span>
@@ -327,6 +343,11 @@ export const MonthlyHoursHub: React.FC = () => {
                   <p className="text-xs">+{summary.totalOtHours} س</p>
                 </div>
               </div>
+              {summary.lateDeduction > 0 && (
+                <div className="text-[10px] text-orange-700 bg-orange-50 border border-orange-100 rounded-lg px-2 py-1.5 font-bold">
+                  خصم التأخير المتوقع: {summary.lateDeduction} {settings?.globalCurrency || 'ر.س'}
+                </div>
+              )}
 
               {/* Action Buttons (One-Touch Actions) */}
               <div className="grid grid-cols-3 gap-2 pt-1 border-t border-gray-100">
@@ -461,6 +482,11 @@ export const MonthlyHoursHub: React.FC = () => {
                           {summary.absentDays} غ
                         </span>
                       </div>
+                      {summary.lateMinutes > 0 && (
+                        <div className="text-[10px] text-orange-700 font-bold mt-1">
+                          {summary.lateMinutes} دقيقة ({summary.lateHours} ساعة) — خصم {summary.lateDeduction} {settings?.globalCurrency || 'ر.س'}
+                        </div>
+                      )}
                     </td>
 
                     {/* Overtime */}

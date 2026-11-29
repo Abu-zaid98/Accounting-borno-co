@@ -71,8 +71,7 @@ export const getShiftSettings = (
  * النظام يسجل الحضور كـ حاضر بمجرد الدخول
  */
 export const calculateAttendanceStatus = (
-  log: Pick<AttendanceDocument, 'status'>,
-  _settings?: AttendanceShiftSettings
+  log: Pick<AttendanceDocument, 'status'>
 ): AttendanceStatus => {
   if (log.status === 'absent') return 'absent';
   if (log.status === 'temporary_exit') return 'temporary_exit';

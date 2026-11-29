@@ -188,6 +188,8 @@ export interface SalaryRecordDocument {
   absentDays?: number;
   absenceDeduction?: number;
   lateDeduction?: number;
+  lateMinutes?: number;
+  lateHours?: number;
   bonuses: number;
   deductions: number;
   advances: number;

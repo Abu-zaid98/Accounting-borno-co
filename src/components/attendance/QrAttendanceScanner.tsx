@@ -217,7 +217,7 @@ export const QrAttendanceScanner: React.FC<QrAttendanceScannerProps> = ({
   }, [isOpen, activeTab, selectedCameraId]);
 
   // Handle scanned string
-  const handleQrScanned = async (text: string) => {
+  async function handleQrScanned(text: string) {
     if (isProcessing || choicePrompt) return;
 
     // Cooldown check (prevent repeated rapid scans of the same code within 3.5s)
@@ -267,7 +267,7 @@ export const QrAttendanceScanner: React.FC<QrAttendanceScannerProps> = ({
     );
 
     await processAttendanceStateMachine(employee, currentRecord);
-  };
+  }
 
   // State Machine logic
   const processAttendanceStateMachine = async (

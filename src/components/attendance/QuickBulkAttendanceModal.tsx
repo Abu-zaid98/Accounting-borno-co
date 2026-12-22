@@ -321,6 +321,7 @@ export const QuickBulkAttendanceModal: React.FC<QuickBulkAttendanceModalProps> =
           scheduledEndTime: shiftTimes.end,
           temporaryExits: [],
           allowMinorOvertime: !!row.employee.allowMinorOvertime,
+          dailyWorkingHours: settings?.dailyWorkingHours || 8,
         });
 
         const record: AttendanceDocument = {

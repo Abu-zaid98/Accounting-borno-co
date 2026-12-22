@@ -99,7 +99,11 @@ export const Attendance: React.FC = () => {
   const [employees, setEmployees] = useState<EmployeeDocument[]>([]);
   const [attendance, setAttendance] = useState<AttendanceDocument[]>([]);
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [dateFilter, setDateFilter] = useState(new Date().toISOString().split('T')[0]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [departmentFilter, setDepartmentFilter] = useState('');
+  const [appliedSearchTerm, setAppliedSearchTerm] = useState('');
+  const [appliedDepartmentFilter, setAppliedDepartmentFilter] = useState('');
   const [loading, setLoading] = useState(true);
 
   // Manual Edit Modal
@@ -138,15 +142,49 @@ export const Attendance: React.FC = () => {
   const canEditAttendance = hasPermission('attendance.edit');
   const canDeleteAttendance = hasPermission('attendance.delete');
 
+  const applyFilters = () => {
+    setAppliedSearchTerm(searchTerm.trim());
+    setAppliedDepartmentFilter(departmentFilter);
+    setSelectedDate(dateFilter);
+  };
+
   const fetchData = async () => {
-    setLoading(true);
+    // الموظفون لا يتغيرون عند تغيير التاريخ؛ إبقاء الشاشة ظاهرة يمنع وميض
+    // شاشة التحميل الطويلة، بينما يتم تحديث سجلات اليوم فقط.
+    const shouldShowPageLoading = employees.length === 0;
+    if (shouldShowPageLoading) setLoading(true);
     try {
-      const [emps, atts] = await Promise.all([
-        dbService.getEmployees(),
+      const [employeesResult, attendanceResult] = await Promise.allSettled([
+        employees.length > 0 ? Promise.resolve(employees) : dbService.getEmployees(),
         dbService.getAttendance(selectedDate),
       ]);
-      setEmployees(emps.filter((e) => e.status === 'active'));
-      setAttendance(atts);
+
+      if (employeesResult.status === 'fulfilled') {
+        setEmployees(employeesResult.value.filter((e) => e.status === 'active'));
+      } else {
+        console.error('Error fetching employees:', employeesResult.reason);
+      }
+
+      if (attendanceResult.status === 'fulfilled') {
+        const recalculatedAttendance = attendanceResult.value.map((record) => {
+          if (!record.checkIn || !record.checkOut) return record;
+          const metrics = calculateAttendanceMetrics({
+            date: record.date,
+            checkIn: record.checkIn,
+            checkOut: record.checkOut,
+            scheduledStartTime: record.scheduledStartTime,
+            scheduledEndTime: record.scheduledEndTime,
+            temporaryExits: record.temporaryExits,
+            allowMinorOvertime: record.allowMinorOvertime,
+            dailyWorkingHours: settings?.dailyWorkingHours || 8,
+          });
+          return { ...record, ...metrics };
+        });
+        setAttendance(recalculatedAttendance);
+      } else {
+        // لا نحجب قائمة الموظفين إذا تعذر تحميل سجل اليوم فقط.
+        console.error('Error fetching attendance data:', attendanceResult.reason);
+      }
     } catch (error) {
       console.error('Error fetching attendance data:', error);
     } finally {
@@ -155,6 +193,8 @@ export const Attendance: React.FC = () => {
   };
 
   useEffect(() => {
+    // لا تعرض سجلات اليوم السابق أثناء جلب اليوم الجديد.
+    setAttendance([]);
     fetchData();
   }, [selectedDate]);
 
@@ -328,6 +368,7 @@ export const Attendance: React.FC = () => {
       scheduledEndTime,
       temporaryExits: [],
       allowMinorOvertime: !!emp.allowMinorOvertime,
+      dailyWorkingHours: settings?.dailyWorkingHours || 8,
     });
 
     const newRecord: AttendanceDocument = {
@@ -450,6 +491,7 @@ export const Attendance: React.FC = () => {
       scheduledEndTime: record.scheduledEndTime,
       temporaryExits: record.temporaryExits,
       allowMinorOvertime: record.allowMinorOvertime,
+      dailyWorkingHours: settings?.dailyWorkingHours || 8,
     });
 
     const updated: AttendanceDocument = {
@@ -504,6 +546,7 @@ export const Attendance: React.FC = () => {
       scheduledEndTime: editingRecord.scheduledEndTime,
       temporaryExits: editingRecord.temporaryExits,
       allowMinorOvertime: manualAllowMinorOvertime,
+      dailyWorkingHours: settings?.dailyWorkingHours || 8,
     });
 
     const updated: AttendanceDocument = {
@@ -557,9 +600,11 @@ export const Attendance: React.FC = () => {
 
   const filteredEmployees = employees.filter(
     (emp) =>
-      emp.fullName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      emp.employeeNo.toLowerCase().includes(searchTerm.toLowerCase())
+      (emp.fullName.toLowerCase().includes(appliedSearchTerm.toLowerCase()) ||
+        emp.employeeNo.toLowerCase().includes(appliedSearchTerm.toLowerCase())) &&
+      (!appliedDepartmentFilter || emp.department === appliedDepartmentFilter)
   );
+  const departments = Array.from(new Set(employees.map((emp) => emp.department).filter(Boolean))).sort();
 
   // Stats calculation
   const presentList = attendance.filter((a) => a.status === 'present');
@@ -589,8 +634,8 @@ export const Attendance: React.FC = () => {
             <input
               type="date"
               className="py-2.5 pr-9 pl-4 bg-gray-50 border border-brand-200 rounded-2xl text-xs font-bold text-gray-800 focus:outline-hidden focus:ring-2 focus:ring-brand-500 shadow-xs cursor-pointer"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value)}
             />
           </div>
 
@@ -755,6 +800,27 @@ export const Attendance: React.FC = () => {
             className="w-full py-2.5 pr-10 pl-4 bg-gray-50/70 border border-gray-200 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white text-right transition-all"
           />
         </div>
+
+        <select
+          value={departmentFilter}
+          onChange={(e) => setDepartmentFilter(e.target.value)}
+          className="py-2.5 px-3 bg-gray-50/70 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 focus:ring-2 focus:ring-brand-500 focus:bg-white"
+          aria-label="فلترة حسب القسم"
+        >
+          <option value="">كل الأقسام</option>
+          {departments.map((department) => (
+            <option key={department} value={department}>{department}</option>
+          ))}
+        </select>
+
+        <button
+          type="button"
+          onClick={applyFilters}
+          className="py-2.5 px-4 rounded-xl bg-brand-950 hover:bg-brand-900 text-white font-black text-xs flex items-center justify-center gap-1.5 transition cursor-pointer shadow-sm"
+        >
+          <Search size={15} />
+          <span>بحث</span>
+        </button>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
@@ -1018,6 +1084,7 @@ export const Attendance: React.FC = () => {
               <table className="w-full text-right border-collapse">
                 <thead>
                   <tr className="border-b border-brand-100 bg-brand-50/40 text-brand-900 font-bold text-xs">
+                    <th className="p-4 w-12 text-center">#</th>
                     <th className="p-4 w-12 text-center">
                       <input
                         type="checkbox"
@@ -1039,7 +1106,7 @@ export const Attendance: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-brand-50 text-xs">
-                  {filteredEmployees.map((emp) => {
+                  {filteredEmployees.map((emp, index) => {
                     const rec = attendance.find((a) => a.employeeId === emp.id);
                     const isSelected = selectedEmployeeIds.includes(emp.id);
                     const { scheduledStartTime: st2, scheduledEndTime: et2 } = resolveShiftTimes(emp, settings);
@@ -1053,6 +1120,7 @@ export const Attendance: React.FC = () => {
                           isSelected ? 'bg-brand-50/40' : 'hover:bg-brand-50/20'
                         }`}
                       >
+                        <td className="p-4 text-center font-black text-brand-400">{index + 1}</td>
                         {/* Multi-select checkbox */}
                         <td className="p-4 text-center">
                           <input

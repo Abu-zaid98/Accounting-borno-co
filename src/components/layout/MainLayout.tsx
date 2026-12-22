@@ -7,6 +7,7 @@ import { PwaInstallBanner } from '../pwa/PwaInstallBanner';
 
 export const MainLayout: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   return (
     <div className="h-screen w-full flex flex-col overflow-hidden bg-brand-50/50 font-sans">
@@ -15,7 +16,12 @@ export const MainLayout: React.FC = () => {
 
       <div className="flex-1 flex overflow-hidden min-h-0">
         {/* Sidebar Navigation (Fixed position with independent scroll) */}
-        <Sidebar isOpen={sidebarOpen} setIsOpen={setSidebarOpen} />
+        <Sidebar
+          isOpen={sidebarOpen}
+          setIsOpen={setSidebarOpen}
+          isCollapsed={sidebarCollapsed}
+          setIsCollapsed={setSidebarCollapsed}
+        />
 
         {/* Main Workspace Area */}
         <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden">

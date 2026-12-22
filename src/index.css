@@ -41,6 +41,27 @@ html, body {
   min-height: 100svh;
 }
 
+/* Unified select controls for the brand identity */
+select {
+  color: #361e28;
+  background-color: #fbf7f8;
+  border-color: #eedfe2;
+  border-radius: 0.75rem;
+  font-family: 'Cairo', sans-serif;
+  transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+select:hover {
+  background-color: #ffffff;
+  border-color: #c99fb0;
+}
+
+select:focus {
+  outline: none;
+  border-color: #975b75;
+  box-shadow: 0 0 0 3px rgb(176 120 146 / 18%);
+}
+
 /* Custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

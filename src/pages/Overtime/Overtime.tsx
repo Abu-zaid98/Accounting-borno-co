@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { dbService } from '../../services/db';
 import type { EmployeeDocument, OvertimeDocument, GeneralSettingsDocument } from '../../types';
 import { formatCurrency } from '../../utils/currency';
+import { formatHours } from '../../utils/number';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as zod from 'zod';
@@ -234,6 +235,7 @@ export const Overtime: React.FC = () => {
             <table className="w-full text-right border-collapse">
               <thead>
                 <tr className="bg-brand-50/50 border-b border-brand-100 text-xs font-bold text-gray-500">
+                  <th className="p-4.5 w-14 text-center">#</th>
                   <th className="p-4.5">الموظف</th>
                   <th className="p-4.5">التاريخ</th>
                   <th className="p-4.5">عدد الساعات</th>
@@ -244,8 +246,9 @@ export const Overtime: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-brand-50 text-xs">
-                {filteredRecords.map(rec => (
+                {filteredRecords.map((rec, index) => (
                   <tr key={rec.id} className="hover:bg-brand-50/20 transition-all">
+                    <td className="p-4.5 text-center font-black text-brand-400">{index + 1}</td>
                     <td className="p-4.5 font-bold text-gray-800">
                       <div className="flex items-center gap-2">
                         <div className="w-7 h-7 rounded-lg bg-gold-50 text-gold-700 flex items-center justify-center font-bold text-xs">
@@ -255,7 +258,7 @@ export const Overtime: React.FC = () => {
                       </div>
                     </td>
                     <td className="p-4.5 text-gray-600 font-medium">{rec.date}</td>
-                    <td className="p-4.5 font-bold text-brand-900">{rec.hours} ساعة</td>
+                    <td className="p-4.5 font-bold text-brand-900">{formatHours(rec.hours)} ساعة</td>
                     <td className="p-4.5 text-gray-500">{formatCurrency(rec.hourlyRate, currency)}</td>
                     <td className="p-4.5 font-bold text-emerald-700">{formatCurrency(rec.totalAmount, currency)}</td>
                     <td className="p-4.5 text-gray-500 font-medium max-w-xs truncate" title={rec.reason}>

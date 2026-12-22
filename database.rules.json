@@ -129,6 +129,7 @@
 
         "attendance": {
           ".read": "auth != null && root.child('sessions').exists() && (root.child('sessions').child(query.limitToFirst(1).key).child('role').val() === 'super_admin' || root.child('sessions').child(query.limitToFirst(1).key).child('permissions').contains('attendance.view'))",
+          ".indexOn": ["date"],
           ".write": false,
 
           "$attendanceId": {

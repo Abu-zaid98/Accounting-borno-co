@@ -395,6 +395,7 @@ export const MonthlyHoursHub: React.FC = () => {
           <table className="w-full text-right text-xs sm:text-sm">
             <thead className="bg-gray-50/80 border-b border-gray-200 text-gray-600 font-bold">
               <tr>
+                <th className="p-3.5 w-14 text-center">#</th>
                 <th className="p-3.5">الموظف</th>
                 <th className="p-3.5 text-center">الوردية</th>
                 <th className="p-3.5 text-center">الساعات المنجزة</th>
@@ -408,7 +409,7 @@ export const MonthlyHoursHub: React.FC = () => {
             <tbody className="divide-y divide-gray-100">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center">
+                  <td colSpan={9} className="p-8 text-center">
                     <LoadingState
                       message="جارٍ تحميل واحتساب ساعات العمل الشهرية..."
                       subMessage="مزامنة الإضافي والخصومات من قاعدة البيانات"
@@ -418,13 +419,14 @@ export const MonthlyHoursHub: React.FC = () => {
                 </tr>
               ) : employeeSummaries.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-gray-400">
+                  <td colSpan={9} className="p-8 text-center text-gray-400">
                     لا توجد بيانات للموظفين في هذا الشهر.
                   </td>
                 </tr>
               ) : (
-                employeeSummaries.map((summary) => (
+                employeeSummaries.map((summary, index) => (
                   <tr key={summary.employee.id} className="hover:bg-brand-50/20 transition">
+                    <td className="p-3.5 text-center font-black text-brand-400">{index + 1}</td>
                     {/* Employee Info */}
                     <td className="p-3.5">
                       <div className="flex items-center gap-2.5">

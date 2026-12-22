@@ -305,6 +305,7 @@ export const FinancialTransactions: React.FC = () => {
             <table className="w-full text-right border-collapse">
               <thead>
                 <tr className="bg-brand-50/50 border-b border-brand-100 text-xs font-bold text-gray-500">
+                  <th className="p-4.5 w-14 text-center">#</th>
                   <th className="p-4.5">الموظف</th>
                   <th className="p-4.5">تاريخ الحركة</th>
                   <th className="p-4.5">نوع الحركة والتفاصيل</th>
@@ -314,8 +315,9 @@ export const FinancialTransactions: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-brand-50 text-xs">
-                {filteredTransactions.map(trans => (
+                {filteredTransactions.map((trans, index) => (
                   <tr key={trans.id} className="hover:bg-brand-50/20 transition-all">
+                    <td className="p-4.5 text-center font-black text-brand-400">{index + 1}</td>
                     <td className="p-4.5 font-bold text-gray-800">
                       {trans.employeeName}
                     </td>

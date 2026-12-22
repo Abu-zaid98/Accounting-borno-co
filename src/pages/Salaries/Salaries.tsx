@@ -4,6 +4,7 @@ import { useSettings } from '../../context/SettingsContext';
 import type { EmployeeDocument, SalaryCycleDocument, SalaryRecordDocument, OvertimeDocument, AttendanceDocument } from '../../types';
 import { useReactToPrint } from 'react-to-print';
 import { formatCurrency } from '../../utils/currency';
+import { formatHours, roundHours } from '../../utils/number';
 import { ConfirmModal } from '../../components/ui/ConfirmModal';
 import {
   Wallet, Plus, CheckCircle, Printer, Calendar,
@@ -11,6 +12,7 @@ import {
   RefreshCw, AlertCircle
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { calculateAttendanceMetrics } from '../../services/attendance';
 
 export const Salaries: React.FC = () => {
   const { hasPermission } = useAuth();
@@ -39,6 +41,33 @@ export const Salaries: React.FC = () => {
   const { settings } = useSettings();
   const currencySymbol = settings?.globalCurrency ?? settings?.currency ?? '₪';
 
+  const recalculateAttendanceRecord = (attendance: AttendanceDocument): AttendanceDocument => {
+    if (!attendance.checkIn || !attendance.checkOut) return attendance;
+    const metrics = calculateAttendanceMetrics({
+      date: attendance.date,
+      checkIn: attendance.checkIn,
+      checkOut: attendance.checkOut,
+      scheduledStartTime: attendance.scheduledStartTime,
+      scheduledEndTime: attendance.scheduledEndTime,
+      temporaryExits: attendance.temporaryExits,
+      allowMinorOvertime: attendance.allowMinorOvertime,
+      dailyWorkingHours: settings?.dailyWorkingHours || 8,
+    });
+    return { ...attendance, ...metrics };
+  };
+
+  // Compatibility fallback for old attendance rows that contain workingHours
+  // but were saved before overtimeMinutes/overtimeHours were persisted.
+  const getEffectiveOvertimeHours = (attendance: AttendanceDocument): number => {
+    const recalculated = recalculateAttendanceRecord(attendance);
+    if ((recalculated.overtimeHours || 0) > 0) return recalculated.overtimeHours || 0;
+    const dailyHours = settings?.dailyWorkingHours || 8;
+    const overtimeMinutes = Math.max(0, Math.floor(((recalculated.workingHours || 0) - dailyHours) * 60));
+    return overtimeMinutes >= 30
+      ? Math.round((overtimeMinutes / 60) * 1.5 * 100) / 100
+      : 0;
+  };
+
   // Edit Form States
   const [adjustmentCategory, setAdjustmentCategory] = useState<'BONUS' | 'DEDUCTION'>('BONUS');
   const [adjustmentAmount, setAdjustmentAmount] = useState<string>('');
@@ -52,7 +81,7 @@ export const Salaries: React.FC = () => {
   const getAttendanceDetails = (record: SalaryRecordDocument, sourceLogs = attendanceLogs): SalaryRecordDocument => {
     const logs = sourceLogs.filter(
       (a) => a.employeeId === record.employeeId && a.date.startsWith(record.cycleId)
-    );
+    ).map(recalculateAttendanceRecord);
     if (logs.length === 0) return record;
 
     const dailyHours = settings?.dailyWorkingHours || 8;
@@ -66,6 +95,12 @@ export const Salaries: React.FC = () => {
     const lateHours = Math.round(lateHoursRaw * 100) / 100;
     const absenceDeduction = Math.round((record.basicSalary / 26) * absentDays);
     const lateDeduction = Math.round(lateHoursRaw * (record.basicSalary / 26 / dailyHours));
+    const attendanceOvertimeHours = logs.reduce((sum, a) => sum + getEffectiveOvertimeHours(a), 0);
+    const attendanceHourlyRate = (record.basicSalary / 26) / dailyHours;
+    const calculatedOvertimeAmount = settings?.overtimeRateType === 'fixed'
+      ? Math.round(attendanceOvertimeHours * (settings.fixedOvertimeRate || 25))
+      : Math.round(attendanceOvertimeHours * attendanceHourlyRate);
+    const missingOvertimeAmount = Math.max(0, calculatedOvertimeAmount - (record.overtimeAmount || 0));
     const displayedAbsenceDeduction = Math.max(record.absenceDeduction ?? 0, absenceDeduction);
     const displayedLateDeduction = Math.max(record.lateDeduction ?? 0, lateDeduction);
     const calculatedSystemDeductions = displayedAbsenceDeduction + displayedLateDeduction;
@@ -83,7 +118,9 @@ export const Salaries: React.FC = () => {
       absenceDeduction: displayedAbsenceDeduction,
       lateDeduction: displayedLateDeduction,
       deductions: (record.deductions || 0) + missingDeduction,
-      netSalary: (record.netSalary || 0) - missingDeduction,
+      overtimeHours: roundHours(Math.max(record.overtimeHours || 0, attendanceOvertimeHours)),
+      overtimeAmount: Math.max(record.overtimeAmount || 0, calculatedOvertimeAmount),
+      netSalary: (record.netSalary || 0) - missingDeduction + missingOvertimeAmount,
     };
   };
 
@@ -207,7 +244,7 @@ export const Salaries: React.FC = () => {
       // materialize missing attendance as explicit absence for past operational
       // dates. This repairs historical days where the quick-attendance flow
       // only showed "not attended" without persisting an absent record.
-      let monthlyAttendance = await dbService.getAttendance();
+      let monthlyAttendance = (await dbService.getAttendance()).map(recalculateAttendanceRecord);
       const today = new Date().toISOString().split('T')[0];
       const monthAttendance = monthlyAttendance.filter(a => a.date.startsWith(cycleId));
       const operationalPastDates = Array.from(new Set(
@@ -269,7 +306,7 @@ export const Salaries: React.FC = () => {
         );
 
         const attendanceOvertimeHours = empMonthAttendance.reduce(
-          (sum, a) => sum + (a.overtimeHours || 0), 0
+          (sum, a) => sum + getEffectiveOvertimeHours(a), 0
         );
 
         // Overtime from dedicated overtime entries
@@ -286,7 +323,7 @@ export const Salaries: React.FC = () => {
           attendanceOvertimeAmount = Math.round(attendanceOvertimeHours * hourlyRate);
         }
 
-        const totalOvsHours = Math.round((manualOvsHours + attendanceOvertimeHours) * 10) / 10;
+        const totalOvsHours = roundHours(manualOvsHours + attendanceOvertimeHours);
         const totalOvsAmount = manualOvsAmount + attendanceOvertimeAmount;
 
         // 2. Calculate late deduction from attendance records
@@ -752,6 +789,7 @@ export const Salaries: React.FC = () => {
                 <table className="w-full text-right border-collapse">
                   <thead>
                     <tr className="bg-brand-50/50 border-b border-brand-100 text-xs font-bold text-gray-500">
+                      <th className="p-4.5 w-14 text-center">#</th>
                       <th className="p-4.5">الموظف</th>
                       <th className="p-4.5">أيام الحضور / الغياب</th>
                       <th className="p-4.5">الراتب الأساسي</th>
@@ -763,8 +801,9 @@ export const Salaries: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-brand-50 text-xs">
-                    {records.map(rec => (
+                    {records.map((rec, index) => (
                       <tr key={rec.id} className="hover:bg-brand-50/20 transition-all">
+                        <td className="p-4.5 text-center font-black text-brand-400">{index + 1}</td>
                         <td className="p-4.5 font-bold text-gray-800">
                           <div>
                             <span className="block">{rec.employeeName}</span>
@@ -791,7 +830,7 @@ export const Salaries: React.FC = () => {
                           })()}
                         </td>
                         <td className="p-4.5">
-                          <span className="font-bold text-brand-900 block">{rec.overtimeHours} ساعة</span>
+                          <span className="font-bold text-brand-900 block">{formatHours(rec.overtimeHours)} ساعة</span>
                           <span className="text-[10px] text-emerald-600 block mt-0.5">+{formatCurrency(rec.overtimeAmount, currencySymbol)}</span>
                         </td>
                         <td className="p-4.5 font-bold text-green-700">+{formatCurrency(rec.bonuses, currencySymbol)}</td>
@@ -1050,7 +1089,7 @@ export const Salaries: React.FC = () => {
                       )}
                       <tr>
                         <td className="p-3 font-bold text-gray-800">أجور الساعات الإضافية</td>
-                        <td className="p-3 text-gray-500">إجمالي {viewingPayslip.overtimeHours} ساعة دوام إضافي معتمد</td>
+                        <td className="p-3 text-gray-500">إجمالي {formatHours(viewingPayslip.overtimeHours)} ساعة دوام إضافي معتمد</td>
                         <td className="p-3 text-left font-semibold text-green-700">+{formatCurrency(viewingPayslip.overtimeAmount, currencySymbol)}</td>
                       </tr>
                       {(viewingPayslip.transactions || []).map(t => (

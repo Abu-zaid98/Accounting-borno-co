@@ -279,6 +279,7 @@ export const Reports: React.FC = () => {
               <table className="w-full text-right border-collapse text-xs border">
                 <thead>
                   <tr className="bg-gray-50 border-b border-gray-300 font-bold text-gray-700">
+                    <th className="p-3 border">#</th>
                     <th className="p-3 border">الرقم الوظيفي</th>
                     <th className="p-3 border">اسم الموظف</th>
                     <th className="p-3 border">المسمى الوظيفي</th>
@@ -289,8 +290,9 @@ export const Reports: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200">
-                  {employees.filter(e => e.fullName.includes(searchTerm)).map(e => (
+                  {employees.filter(e => e.fullName.includes(searchTerm)).map((e, index) => (
                     <tr key={e.id}>
+                      <td className="p-3 border text-center font-black text-brand-400">{index + 1}</td>
                       <td className="p-3 border font-bold text-brand-900">{e.employeeNo}</td>
                       <td className="p-3 border font-semibold text-gray-800">{e.fullName}</td>
                       <td className="p-3 border text-gray-600">{e.jobTitle}</td>
@@ -309,6 +311,7 @@ export const Reports: React.FC = () => {
               <table className="w-full text-right border-collapse text-xs border">
                 <thead>
                   <tr className="bg-gray-50 border-b border-gray-300 font-bold text-gray-700">
+                    <th className="p-3 border">#</th>
                     <th className="p-3 border">الرقم الوظيفي</th>
                     <th className="p-3 border">اسم الموظف</th>
                     <th className="p-3 border">الراتب الأساسي</th>
@@ -319,8 +322,9 @@ export const Reports: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200">
-                  {salaryRecords.filter(r => r.cycleId === selectedMonth && r.employeeName.includes(searchTerm)).map(r => (
+                  {salaryRecords.filter(r => r.cycleId === selectedMonth && r.employeeName.includes(searchTerm)).map((r, index) => (
                     <tr key={r.id}>
+                      <td className="p-3 border text-center font-black text-brand-400">{index + 1}</td>
                       <td className="p-3 border font-bold text-brand-900">{r.employeeNo}</td>
                       <td className="p-3 border font-semibold text-gray-800">{r.employeeName}</td>
                       <td className="p-3 border text-gray-600">{formatCurrency(r.basicSalary, currency)}</td>
@@ -332,7 +336,7 @@ export const Reports: React.FC = () => {
                   ))}
                   {salaryRecords.filter(r => r.cycleId === selectedMonth).length === 0 && (
                     <tr>
-                      <td colSpan={7} className="p-6 text-center text-gray-400">لا توجد سجلات رواتب معالجة لهذا الشهر بعد.</td>
+                      <td colSpan={8} className="p-6 text-center text-gray-400">لا توجد سجلات رواتب معالجة لهذا الشهر بعد.</td>
                     </tr>
                   )}
                 </tbody>
@@ -344,6 +348,7 @@ export const Reports: React.FC = () => {
               <table className="w-full text-right border-collapse text-xs border">
                 <thead>
                   <tr className="bg-gray-50 border-b border-gray-300 font-bold text-gray-700">
+                    <th className="p-3 border">#</th>
                     <th className="p-3 border">اسم الموظف</th>
                     <th className="p-3 border">التاريخ</th>
                     <th className="p-3 border">وقت الحضور</th>
@@ -353,8 +358,9 @@ export const Reports: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200">
-                  {attendance.filter(a => a.date.startsWith(selectedMonth) && a.employeeName.includes(searchTerm)).map(a => (
+                  {attendance.filter(a => a.date.startsWith(selectedMonth) && a.employeeName.includes(searchTerm)).map((a, index) => (
                     <tr key={a.id}>
+                      <td className="p-3 border text-center font-black text-brand-400">{index + 1}</td>
                       <td className="p-3 border font-semibold text-gray-800">{a.employeeName}</td>
                       <td className="p-3 border text-gray-600">{a.date}</td>
                       <td className="p-3 border text-gray-500">
@@ -375,7 +381,7 @@ export const Reports: React.FC = () => {
                   ))}
                   {attendance.filter(a => a.date.startsWith(selectedMonth)).length === 0 && (
                     <tr>
-                      <td colSpan={6} className="p-6 text-center text-gray-400">لا توجد سجلات دوام مسجلة في هذا الشهر.</td>
+                      <td colSpan={7} className="p-6 text-center text-gray-400">لا توجد سجلات دوام مسجلة في هذا الشهر.</td>
                     </tr>
                   )}
                 </tbody>
@@ -387,6 +393,7 @@ export const Reports: React.FC = () => {
               <table className="w-full text-right border-collapse text-xs border">
                 <thead>
                   <tr className="bg-gray-50 border-b border-gray-300 font-bold text-gray-700">
+                    <th className="p-3 border">#</th>
                     <th className="p-3 border">الموظف</th>
                     <th className="p-3 border">التاريخ</th>
                     <th className="p-3 border">الساعات الإضافية</th>
@@ -396,8 +403,9 @@ export const Reports: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200">
-                  {overtime.filter(o => o.date.startsWith(selectedMonth) && o.employeeName.includes(searchTerm)).map(o => (
+                  {overtime.filter(o => o.date.startsWith(selectedMonth) && o.employeeName.includes(searchTerm)).map((o, index) => (
                     <tr key={o.id}>
+                      <td className="p-3 border text-center font-black text-brand-400">{index + 1}</td>
                       <td className="p-3 border font-semibold text-gray-800">{o.employeeName}</td>
                       <td className="p-3 border text-gray-600">{o.date}</td>
                       <td className="p-3 border font-bold text-brand-950">{o.hours} ساعة إضافي</td>
@@ -408,7 +416,7 @@ export const Reports: React.FC = () => {
                   ))}
                   {overtime.filter(o => o.date.startsWith(selectedMonth)).length === 0 && (
                     <tr>
-                      <td colSpan={6} className="p-6 text-center text-gray-400">لا توجد سجلات ساعات إضافية في هذا الشهر.</td>
+                      <td colSpan={7} className="p-6 text-center text-gray-400">لا توجد سجلات ساعات إضافية في هذا الشهر.</td>
                     </tr>
                   )}
                 </tbody>
@@ -420,6 +428,7 @@ export const Reports: React.FC = () => {
               <table className="w-full text-right border-collapse text-xs border">
                 <thead>
                   <tr className="bg-gray-50 border-b border-gray-300 font-bold text-gray-700">
+                    <th className="p-3 border">#</th>
                     <th className="p-3 border">التاريخ</th>
                     <th className="p-3 border">نوع الحركة المالية</th>
                     <th className="p-3 border">التفاصيل / المبرر</th>
@@ -432,8 +441,9 @@ export const Reports: React.FC = () => {
                   {financialTransactions
                     .filter(t => t.employeeId === selectedEmployeeId)
                     .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
-                    .map(t => (
+                    .map((t, index) => (
                     <tr key={t.id}>
+                      <td className="p-3 border text-center font-black text-brand-400">{index + 1}</td>
                       <td className="p-3 border text-gray-600">{new Date(t.date).toLocaleDateString('ar-SA')}</td>
                       <td className="p-3 border font-semibold text-gray-800">{t.typeName}</td>
                       <td className="p-3 border text-gray-600">{t.title}</td>
@@ -448,7 +458,7 @@ export const Reports: React.FC = () => {
                   ))}
                   {(!selectedEmployeeId || financialTransactions.filter(t => t.employeeId === selectedEmployeeId).length === 0) && (
                     <tr>
-                      <td colSpan={6} className="p-6 text-center text-gray-400">
+                      <td colSpan={7} className="p-6 text-center text-gray-400">
                         {selectedEmployeeId ? 'لا توجد حركات مالية مسجلة لهذا الموظف.' : 'يرجى اختيار الموظف لعرض كشف الحساب الخاص به.'}
                       </td>
                     </tr>

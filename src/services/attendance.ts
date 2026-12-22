@@ -126,6 +126,7 @@ export const calculateAttendanceMetrics = (params: {
   checkOut?: string; // ISO
   scheduledStartTime?: string; // "09:00"
   scheduledEndTime?: string; // "18:00"
+  dailyWorkingHours?: number;
   temporaryExits?: TemporaryExitRecord[];
   allowMinorOvertime?: boolean;
 }): AttendanceCalculationResult => {
@@ -134,14 +135,14 @@ export const calculateAttendanceMetrics = (params: {
     checkIn,
     checkOut,
     scheduledStartTime,
-    scheduledEndTime,
     temporaryExits,
     allowMinorOvertime = false,
+    dailyWorkingHours = 8,
   } = params;
 
   const workingHours = calculateWorkingHours(checkIn, checkOut, temporaryExits);
 
-  if (!checkIn || !scheduledStartTime) {
+  if (!checkIn) {
     return {
       workingHours,
       lateMinutes: 0,
@@ -151,23 +152,24 @@ export const calculateAttendanceMetrics = (params: {
     };
   }
 
-  // حساب وقت البداية المجدول بالمللي ثانية
-  const [startH, startM] = scheduledStartTime.split(':').map(Number);
   const [sYear, sMonth, sDay] = date.split('-').map(Number);
-  const scheduledStartMs = new Date(sYear, sMonth - 1, sDay, startH, startM, 0, 0).getTime();
-  const actualCheckInMs = new Date(checkIn).getTime();
 
   // دقائق التأخير
   let lateMinutes = 0;
   let lateDeductionHours = 0;
-  if (actualCheckInMs > scheduledStartMs) {
-    const diffMs = actualCheckInMs - scheduledStartMs;
-    lateMinutes = Math.floor(diffMs / (1000 * 60));
+  if (scheduledStartTime) {
+    const [startH, startM] = scheduledStartTime.split(':').map(Number);
+    const scheduledStartMs = new Date(sYear, sMonth - 1, sDay, startH, startM, 0, 0).getTime();
+    const actualCheckInMs = new Date(checkIn).getTime();
+    if (actualCheckInMs > scheduledStartMs) {
+      const diffMs = actualCheckInMs - scheduledStartMs;
+      lateMinutes = Math.floor(diffMs / (1000 * 60));
 
-    // إذا تجاوز التأخير نصف ساعة (30 دقيقة)، يتم الخصم بسعر الساعة
-    if (lateMinutes > 30) {
-      // احتساب الساعات بدقة (مثلاً 45 دقيقة = 0.75 ساعة أو تقريب عشري)
-      lateDeductionHours = Math.round((lateMinutes / 60) * 100) / 100;
+      // إذا تجاوز التأخير نصف ساعة (30 دقيقة)، يتم الخصم بسعر الساعة
+      if (lateMinutes > 30) {
+        // احتساب الساعات بدقة (مثلاً 45 دقيقة = 0.75 ساعة أو تقريب عشري)
+        lateDeductionHours = Math.round((lateMinutes / 60) * 100) / 100;
+      }
     }
   }
 
@@ -175,21 +177,17 @@ export const calculateAttendanceMetrics = (params: {
   let overtimeMinutes = 0;
   let overtimeHours = 0;
 
-  if (checkOut && scheduledEndTime) {
-    const [endH, endM] = scheduledEndTime.split(':').map(Number);
-    const scheduledEndMs = new Date(sYear, sMonth - 1, sDay, endH, endM, 0, 0).getTime();
-    const actualCheckOutMs = new Date(checkOut).getTime();
+  if (checkOut) {
+    // الإضافي يعتمد على ساعات العمل الفعلية بعد خصم الخروج المؤقت، وليس على
+    // نهاية الوردية. هذا يعالج مثلاً 10:30–19:00 = 8.5 ساعات لدوام رسمي 8 ساعات.
+    overtimeMinutes = Math.max(0, Math.floor((workingHours - dailyWorkingHours) * 60));
 
-    if (actualCheckOutMs > scheduledEndMs) {
-      const overMs = actualCheckOutMs - scheduledEndMs;
-      overtimeMinutes = Math.floor(overMs / (1000 * 60));
-
-      // الشرط: إما الموظف مسموح له بالأوفر تايم لأقل من نصف ساعة، أو تجاوز 30 دقيقة
-      if (allowMinorOvertime || overtimeMinutes > 30) {
-        // حساب الوقت * 1.5 ساعة
-        const baseOvertimeHours = overtimeMinutes / 60;
-        overtimeHours = Math.round(baseOvertimeHours * 1.5 * 100) / 100;
-      }
+    // احتساب نصف الساعة بالضبط (وليس فقط ما يزيد عنها).
+    if (allowMinorOvertime || overtimeMinutes >= 30) {
+      const baseOvertimeHours = overtimeMinutes / 60;
+      overtimeHours = Math.round(baseOvertimeHours * 1.5 * 100) / 100;
+    } else {
+      overtimeMinutes = 0;
     }
   }
 

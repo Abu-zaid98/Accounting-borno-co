@@ -1,6 +1,6 @@
 import { isFirebaseConfigured, rtdb, authReadyPromise } from './firebase';
 import {
-  ref, get, set, update, remove
+  ref, get, set, update, remove, query, orderByChild, equalTo
 } from 'firebase/database';
 import type {
   UserDocument, EmployeeDocument, AttendanceDocument, OvertimeDocument,
@@ -485,7 +485,28 @@ export const dbService = {
   async getAttendance(date?: string): Promise<AttendanceDocument[]> {
     return withRTDBFallback(
       async () => {
-        const snap = await get(ref(rtdb!, 'attendance'));
+        // Query the selected day directly instead of downloading the complete
+        // attendance history on every date change.
+        const attendanceRef = ref(rtdb!, 'attendance');
+        let snap;
+        if (date) {
+          try {
+            snap = await get(query(attendanceRef, orderByChild('date'), equalTo(date)));
+          } catch (error) {
+            // Older Firebase rules/configurations may reject filtered queries.
+            // Keep the date filter as a compatibility fallback so the table
+            // still updates instead of leaving the previous day's rows visible.
+            const message = error instanceof Error ? error.message : String(error);
+            // "Index not defined" is expected until database.rules.json is
+            // deployed; it is handled silently to avoid noisy console errors.
+            if (!message.includes('Index not defined')) {
+              console.warn('تعذر الاستعلام حسب التاريخ، سيتم استخدام التصفية المحلية.', error);
+            }
+            snap = await get(attendanceRef);
+          }
+        } else {
+          snap = await get(attendanceRef);
+        }
         const all = snapToArray<AttendanceDocument>(snap);
         return date ? all.filter(a => a.date === date) : all;
       },

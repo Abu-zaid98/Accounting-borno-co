@@ -336,6 +336,7 @@ export const Users: React.FC = () => {
             <table className="w-full text-right border-collapse">
               <thead>
                 <tr className="bg-brand-50/50 border-b border-brand-100 text-xs font-bold text-gray-500">
+                  <th className="p-4.5 w-14 text-center">#</th>
                   <th className="p-4.5">المستخدم</th>
                   <th className="p-4.5">اسم المستخدم (للدخول)</th>
                   <th className="p-4.5">الدور الوظيفي</th>
@@ -345,8 +346,9 @@ export const Users: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-brand-50 text-xs">
-                {users.map(u => (
+                {users.map((u, index) => (
                   <tr key={u.uid} className="hover:bg-brand-50/20 transition-all">
+                    <td className="p-4.5 text-center font-black text-brand-400">{index + 1}</td>
                     <td className="p-4.5 font-bold text-gray-800">
                       <div className="flex items-center gap-2">
                         <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-700 flex items-center justify-center font-bold">
